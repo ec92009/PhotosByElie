@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-france.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art photography from Paris, Versailles, Giverny, Albi, and across France by Elie Cohen — architecture, gardens, bridges, and quiet light.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 27 Nov 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>2024 Musée des Années 30 — Boulogne Musee des Annees 30 Interiors | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--001-9c23efbf92.html</link>
+      <guid isPermaLink="false">pbe-pin-001-9c23efbf92</guid>
+      <pubDate>Sun, 29 Nov 2026 09:04:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie museum interior photographs from Boulogne-Billancourt, curated for French travel inspiration and refined wall-art detail.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/001-9c23efbf92_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/001-9c23efbf92_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
+    </item>
     <item>
       <title>Paris Eiffel Tower Night Wall Art</title>
       <link>https://photos-by-elie.com/photo--20180509-2311-00255-7474968431.html</link>

@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-italy.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art photography from Florence, San Gimignano, Pisa, and Tuscany by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Wed, 02 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 04 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Pisa Marble and Leaning Tower Wall Art</title>
+      <link>https://photos-by-elie.com/photo--img-1199-0ebd1a5044.html</link>
+      <guid isPermaLink="false">pbe-pin-img-1199-0ebd1a5044</guid>
+      <pubDate>Thu, 03 Dec 2026 09:06:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Pisa, selected for marble architecture, tower geometry, and Italian travel atmosphere for wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/img-1199-0ebd1a5044_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/img-1199-0ebd1a5044_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1350" />
+    </item>
     <item>
       <title>San Gimignano | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--img-1177-ed6ca580f8.html</link>

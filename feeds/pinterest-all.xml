@@ -6,7 +6,43 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-all.xml" rel="self" type="application/rss+xml" />
     <description>Fine-art travel, coastal, and architectural photography prints and editorial licensing from Spain, France, Italy, Portugal, California, and Mexico by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Wed, 02 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 04 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>2024 Musée des Années 30 — Boulogne Musee des Annees 30 Interiors | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--001-9c23efbf92.html</link>
+      <guid isPermaLink="false">pbe-pin-001-9c23efbf92</guid>
+      <pubDate>Fri, 04 Dec 2026 09:05:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie museum interior photographs from Boulogne-Billancourt, curated for French travel inspiration and refined wall-art detail.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/001-9c23efbf92_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/001-9c23efbf92_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
+    </item>
+    <item>
+      <title>Nerja Caves, Spain — Nerja Caves Stone Forms | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--001-06519dafd6.html</link>
+      <guid isPermaLink="false">pbe-pin-001-06519dafd6</guid>
+      <pubDate>Fri, 04 Dec 2026 09:04:00 GMT</pubDate>
+      <description>Nerja Caves, Spain photographed in Nerja, Andalusia, Spain by Elie Cohen. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/001-06519dafd6_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/001-06519dafd6_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1350" />
+    </item>
+    <item>
+      <title>Puerto Vallarta | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--img-5038-94eafad832.html</link>
+      <guid isPermaLink="false">pbe-pin-img-5038-94eafad832</guid>
+      <pubDate>Thu, 03 Dec 2026 09:03:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie Puerto Vallarta frames selected for tropical marina color, warm wall-art atmosphere, and first-party travel browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/img-5038-94eafad832_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/img-5038-94eafad832_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1350" />
+    </item>
+    <item>
+      <title>Pisa Marble and Leaning Tower Wall Art</title>
+      <link>https://photos-by-elie.com/photo--img-1213-7276413ecc.html</link>
+      <guid isPermaLink="false">pbe-pin-img-1213-7276413ecc</guid>
+      <pubDate>Thu, 03 Dec 2026 09:02:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Pisa, selected for marble architecture, tower geometry, and Italian travel atmosphere for wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/img-1213-7276413ecc_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/img-1213-7276413ecc_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
+    </item>
     <item>
       <title>Carmo Convent, Lisbon — Lisbon Carmo Convent Ruins | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20220519-150002-04473-673b0d617b.html</link>
@@ -195,15 +231,6 @@
       <description>Fine-art Photos By Elie museum interior photographs from Boulogne-Billancourt, curated for French travel inspiration and refined wall-art detail.</description>
       <enclosure url="https://download.photos-by-elie.com/media/expo/001-7ab802eeb0_1800.jpg" type="image/jpeg" length="250000" />
       <media:content url="https://download.photos-by-elie.com/media/expo/001-7ab802eeb0_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
-    </item>
-    <item>
-      <title>Nerja Caves, Spain — Nerja Caves Stone Forms | Photos By Elie</title>
-      <link>https://photos-by-elie.com/photo--001-3f183d6653.html</link>
-      <guid isPermaLink="false">pbe-pin-001-3f183d6653</guid>
-      <pubDate>Mon, 23 Nov 2026 09:00:00 GMT</pubDate>
-      <description>Nerja Caves, Spain photographed in Nerja, Andalusia, Spain by Elie Cohen. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
-      <enclosure url="https://download.photos-by-elie.com/media/expo/001-3f183d6653_1800.jpg" type="image/jpeg" length="250000" />
-      <media:content url="https://download.photos-by-elie.com/media/expo/001-3f183d6653_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
     </item>
   </channel>
 </rss>

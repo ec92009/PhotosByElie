@@ -11,9 +11,12 @@ import { createCloudflareMediaVideoTranscoder } from "./cloudflare-media-video-t
 import deployedWorker, { realEstateGalleriesFor } from "./deployed-worker.mjs";
 import { createMemoryGoogleOAuthTransactionStore } from "./google-oauth-transaction-store.mjs";
 import { createGoogleOAuthAuth } from "./google-oauth-auth.mjs";
+import { createKvStore } from "./kv-store.mjs";
 import { createLocalZipDelivery } from "./local-zip-delivery.mjs";
 import { createMemoryStore } from "./memory-store.mjs";
 import { createMockStripeClient } from "./mock-stripe.mjs";
+import { createD1OrderEmailIndex, createMemoryOrderEmailIndex } from "./order-email-index.mjs";
+import { createRequestRateLimiter } from "./request-rate-limiter.mjs";
 import { createOwnerAccessAuth } from "./owner-access-auth.mjs";
 import { createKvOwnerActionStore, createMemoryOwnerActionStore } from "./owner-action-store.mjs";
 import { createD1LifecycleDenyStore, summarizeLifecycleManifest } from "./lifecycle-deny-store.mjs";
@@ -3176,6 +3179,7 @@ test("recent purchase lookup reports paid product coverage from Worker order rec
     store: createMemoryStore(),
     stripe: createMockStripeClient({ randomUUID }),
     delivery: createPerFileTestDelivery(() => currentNow),
+    accessAuth: fakeAccessAuthFor("buyer@example.com"),
     now: () => currentNow,
     randomUUID,
     ordersUrl: "https://photosbyelie.test/orders",
@@ -3225,6 +3229,7 @@ test("recent purchase lookup treats the exact 30-day boundary as covered", async
     store: createMemoryStore(),
     stripe: createMockStripeClient({ randomUUID }),
     delivery: createPerFileTestDelivery(() => currentNow),
+    accessAuth: fakeAccessAuthFor("buyer@example.com"),
     now: () => currentNow,
     randomUUID,
     ordersUrl: "https://photosbyelie.test/orders",
@@ -6258,5 +6263,430 @@ test("GET /lifecycle/visible returns fail-closed visible IDs with strict no-stor
   const unavailable = await unavailableWorker.fetch(new Request("https://worker.test/lifecycle/visible"));
   assert.equal(unavailable.status, 503);
   assert.equal(unavailable.headers.get("cache-control"), "private, no-store, max-age=0");
+});
+
+test("POST /purchases/recent requires matching account session without scanning store.listOrders and preserves guest checkout", async () => {
+  const catalog = loadCatalog();
+  const photoId = firstDeliverablePhotoId(catalog);
+  let currentNow = new Date("2026-05-07T12:00:00.000Z");
+  const randomUUID = deterministicIds();
+  const baseStore = createMemoryStore();
+  let listOrdersCalls = 0;
+  const guardedStore = {
+    ...baseStore,
+    listOrders: async () => {
+      listOrdersCalls += 1;
+      throw new Error("listOrders must not be called for gated /purchases/recent requests");
+    },
+  };
+  const stripe = createMockStripeClient({ randomUUID });
+  const seedWorker = createPhotosByElieWorker({
+    catalog,
+    store: baseStore,
+    stripe,
+    delivery: createPerFileTestDelivery(() => currentNow),
+    now: () => currentNow,
+    randomUUID,
+    ordersUrl: "https://photosbyelie.test/orders",
+  });
+  const seedCheckout = await (await seedWorker.fetch(jsonRequest("https://worker.test/checkout/guest", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }))).json();
+  await seedWorker.fetch(jsonRequest("https://worker.test/mock-stripe/pay", {
+    checkoutSessionId: seedCheckout.checkout.sessionId,
+  }));
+
+  currentNow = new Date("2026-05-08T12:00:00.000Z");
+  const guestWorker = createPhotosByElieWorker({
+    catalog,
+    store: guardedStore,
+    stripe,
+    delivery: createPerFileTestDelivery(() => currentNow),
+    now: () => currentNow,
+    randomUUID,
+    ordersUrl: "https://photosbyelie.test/orders",
+  });
+
+  const unauthNoOrigin = await guestWorker.fetch(jsonRequest("https://worker.test/purchases/recent", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }));
+  assert.equal(unauthNoOrigin.status, 200);
+  assert.equal(unauthNoOrigin.headers.get("cache-control"), "private, no-store, max-age=0");
+  assert.equal(unauthNoOrigin.headers.get("access-control-allow-credentials"), null);
+  const unauthBody = await unauthNoOrigin.json();
+  assert.equal(unauthBody.coveredCount, 0);
+  assert.equal(unauthBody.boundary, "account_session_required");
+  assert.deepEqual(unauthBody.items.map((item) => ({
+    photoId: item.photoId,
+    productId: item.productId,
+    covered: item.covered,
+    boundary: item.boundary,
+    purchasedAt: item.purchasedAt,
+    allowanceEndsAt: item.allowanceEndsAt,
+  })), [{
+    photoId,
+    productId: "full",
+    covered: false,
+    boundary: "account_session_required",
+    purchasedAt: null,
+    allowanceEndsAt: null,
+  }]);
+  assert.equal(listOrdersCalls, 0);
+
+  const preflight = await guestWorker.fetch(new Request("https://worker.test/purchases/recent", {
+    method: "OPTIONS",
+    headers: { origin: "https://photos-by-elie.com" },
+  }));
+  assert.equal(preflight.status, 200);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "https://photos-by-elie.com");
+  assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+
+  const unauthWithOrigin = await guestWorker.fetch(jsonRequest("https://worker.test/purchases/recent", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }, { origin: "https://photos-by-elie.com" }));
+  assert.equal(unauthWithOrigin.status, 200);
+  assert.equal(unauthWithOrigin.headers.get("access-control-allow-origin"), "https://photos-by-elie.com");
+  assert.equal(unauthWithOrigin.headers.get("access-control-allow-credentials"), "true");
+  assert.equal(unauthWithOrigin.headers.get("vary"), "Origin");
+  assert.equal((await unauthWithOrigin.json()).boundary, "account_session_required");
+  assert.equal(listOrdersCalls, 0);
+
+  const wrongAccountWorker = createPhotosByElieWorker({
+    catalog,
+    store: guardedStore,
+    stripe,
+    delivery: createPerFileTestDelivery(() => currentNow),
+    accessAuth: fakeAccessAuthFor("other@example.com"),
+    now: () => currentNow,
+    randomUUID,
+    ordersUrl: "https://photosbyelie.test/orders",
+  });
+  const wrongAccountResponse = await wrongAccountWorker.fetch(jsonRequest("https://worker.test/purchases/recent", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }, { origin: "https://photos-by-elie.com" }));
+  assert.equal(wrongAccountResponse.status, 200);
+  const wrongAccountBody = await wrongAccountResponse.json();
+  assert.equal(wrongAccountBody.coveredCount, 0);
+  assert.equal(wrongAccountBody.boundary, "account_session_required");
+  assert.equal(wrongAccountBody.items[0].covered, false);
+  assert.equal(wrongAccountBody.items[0].boundary, "account_session_required");
+  assert.equal(listOrdersCalls, 0);
+
+  const disallowedOriginResponse = await wrongAccountWorker.fetch(jsonRequest("https://worker.test/purchases/recent", {
+    email: "other@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }, { origin: "https://evil.example" }));
+  assert.equal(disallowedOriginResponse.status, 200);
+  assert.equal(disallowedOriginResponse.headers.get("access-control-allow-credentials"), null);
+  assert.equal((await disallowedOriginResponse.json()).boundary, "account_session_required");
+  assert.equal(listOrdersCalls, 0);
+
+  const guestCheckoutResponse = await guestWorker.fetch(jsonRequest("https://worker.test/checkout/guest", {
+    email: "guest@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }));
+  assert.equal(guestCheckoutResponse.status, 201);
+});
+
+test("authenticated matching-account POST /purchases/recent uses orderEmailIndex without scanning store.listOrders", async () => {
+  const catalog = loadCatalog();
+  const photoId = firstDeliverablePhotoId(catalog);
+  for (const createIndex of [
+    () => createD1OrderEmailIndex({ database: new TestD1() }),
+    () => createMemoryOrderEmailIndex(),
+  ]) {
+    let currentNow = new Date("2026-05-07T12:00:00.000Z");
+    const randomUUID = deterministicIds();
+    const baseStore = createMemoryStore();
+    let listOrdersCalls = 0;
+    const store = {
+      ...baseStore,
+      listOrders: async () => {
+        listOrdersCalls += 1;
+        throw new Error("listOrders must not be called when orderEmailIndex has indexed rows");
+      },
+    };
+    const worker = createPhotosByElieWorker({
+      catalog,
+      store,
+      orderEmailIndex: createIndex(),
+      stripe: createMockStripeClient({ randomUUID }),
+      delivery: createPerFileTestDelivery(() => currentNow),
+      accessAuth: fakeAccessAuthFor("buyer@example.com"),
+      now: () => currentNow,
+      randomUUID,
+      ordersUrl: "https://photosbyelie.test/orders",
+    });
+
+    const checkout = await (await worker.fetch(jsonRequest("https://worker.test/checkout/guest", {
+      email: "buyer@example.com",
+      items: [{ photoId, options: [{ id: "full" }] }],
+    }))).json();
+    await worker.fetch(jsonRequest("https://worker.test/mock-stripe/pay", {
+      checkoutSessionId: checkout.checkout.sessionId,
+    }));
+
+    currentNow = new Date("2026-05-08T12:00:00.000Z");
+    const response = await worker.fetch(jsonRequest("https://worker.test/purchases/recent", {
+      email: "BUYER@example.com",
+      items: [{ photoId, options: [{ id: "full" }] }],
+    }, { origin: "https://photos-by-elie.com" }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("access-control-allow-origin"), "https://photos-by-elie.com");
+    assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+    const body = await response.json();
+    assert.equal(body.coveredCount, 1);
+    assert.equal(body.items[0].covered, true);
+    assert.equal(body.items[0].boundary, "within");
+    assert.equal(listOrdersCalls, 0);
+  }
+});
+
+test("accountOrdersFor uses orderEmailIndex without scanning store.listOrders and lazily backfills legacy orders", async () => {
+  const catalog = loadCatalog();
+  const photoId = firstDeliverablePhotoId(catalog);
+  const randomUUID = deterministicIds();
+  let currentNow = new Date("2026-05-07T12:00:00.000Z");
+  const baseStore = createMemoryStore();
+  let listOrdersCalls = 0;
+  const spyStore = {
+    ...baseStore,
+    listOrders: async () => {
+      listOrdersCalls += 1;
+      return baseStore.listOrders();
+    },
+  };
+  const orderEmailIndex = createD1OrderEmailIndex({ database: new TestD1() });
+  const worker = createPhotosByElieWorker({
+    catalog,
+    store: spyStore,
+    orderEmailIndex,
+    stripe: createMockStripeClient({ randomUUID }),
+    delivery: createPerFileTestDelivery(() => currentNow),
+    accessAuth: fakeAccessAuthFor("buyer@example.com"),
+    now: () => currentNow,
+    randomUUID,
+    ordersUrl: "https://photosbyelie.test/orders",
+  });
+
+  const checkout = await (await worker.fetch(jsonRequest("https://worker.test/checkout/account", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }))).json();
+  await worker.fetch(jsonRequest("https://worker.test/mock-stripe/pay", {
+    checkoutSessionId: checkout.checkout.sessionId,
+  }));
+
+  const profileResponse = await worker.fetch(new Request("https://worker.test/account/profile", {
+    headers: { origin: "https://photos-by-elie.com" },
+  }));
+  assert.equal(profileResponse.status, 200);
+  const profileBody = await profileResponse.json();
+  assert.equal(profileBody.orders.length, 1);
+  assert.equal(profileBody.orders[0].id, checkout.order.id);
+  assert.equal(listOrdersCalls, 0);
+
+  // Simulate a legacy unindexed order written directly to KV before D1 index existed.
+  const legacyStore = createMemoryStore();
+  let legacyListCalls = 0;
+  const legacySpyStore = {
+    ...legacyStore,
+    listOrders: async () => {
+      legacyListCalls += 1;
+      return legacyStore.listOrders();
+    },
+  };
+  await legacyStore.putOrder({
+    id: "PBE-LEGACY-0001",
+    status: "ready",
+    buyerEmail: "legacy@example.com",
+    currency: "usd",
+    amountExpected: 2000,
+    amountPaid: 2000,
+    items: [{ photoId, title: "Legacy", collection: "Test", products: [{ id: "full", label: "Full", amount: 2000 }] }],
+    createdAt: "2026-05-01T12:00:00.000Z",
+    updatedAt: "2026-05-01T12:00:00.000Z",
+  });
+  const legacyIndex = createD1OrderEmailIndex({ database: new TestD1() });
+  const legacyWorker = createPhotosByElieWorker({
+    catalog,
+    store: legacySpyStore,
+    orderEmailIndex: legacyIndex,
+    accessAuth: fakeAccessAuthFor("legacy@example.com"),
+  });
+
+  const firstRead = await legacyWorker.fetch(new Request("https://worker.test/account/profile"));
+  assert.equal(firstRead.status, 200);
+  assert.equal((await firstRead.json()).orders[0].id, "PBE-LEGACY-0001");
+  assert.equal(legacyListCalls, 1);
+
+  const secondRead = await legacyWorker.fetch(new Request("https://worker.test/account/profile"));
+  assert.equal(secondRead.status, 200);
+  assert.equal((await secondRead.json()).orders[0].id, "PBE-LEGACY-0001");
+  assert.equal(legacyListCalls, 1, "subsequent reads must use the lazily backfilled index");
+});
+
+test("createKvStore bounds listOrders concurrency to max 16 and triggers onOrderWrite", async () => {
+  const baseKv = createFakeKv();
+  for (let index = 0; index < 40; index += 1) {
+    const id = `ORD-${String(index).padStart(3, "0")}`;
+    await baseKv.put(`pbe:orders:${id}`, JSON.stringify({ id, buyerEmail: "buyer@example.com" }));
+  }
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const wrappedKv = {
+    ...baseKv,
+    get: async (key, options) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        return await baseKv.get(key, options);
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  };
+  const writtenOrders = [];
+  const store = createKvStore({
+    namespace: wrappedKv,
+    onOrderWrite: async (order) => {
+      writtenOrders.push(order.id);
+    },
+  });
+
+  await store.putOrder({ id: "ORD-NEW", buyerEmail: "buyer@example.com" });
+  assert.deepEqual(writtenOrders, ["ORD-NEW"]);
+
+  const listed = await store.listOrders();
+  assert.equal(listed.length, 41);
+  assert.ok(maxInFlight > 1, `expected concurrent KV reads, saw ${maxInFlight}`);
+  assert.ok(maxInFlight <= 16, `expected bounded concurrency <= 16, saw ${maxInFlight}`);
+});
+
+test("POST /real-estate/login rate limits after 10 attempts per IP and target and KV limiter enforces min TTL 60", async () => {
+  const galleries = [{
+    key: "corine-real-estate",
+    username: "Corine",
+    accessCode: "LaConcha",
+  }];
+  const worker = createPhotosByElieWorker({
+    catalog: loadCatalog(),
+    store: createMemoryStore(),
+    realEstateAuth: createRealEstateAuth({
+      galleries,
+      sessionSecret: "test-real-estate-session-secret",
+    }),
+  });
+
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    const response = await worker.fetch(jsonRequest("https://worker.test/real-estate/login", {
+      galleryKey: "corine-real-estate",
+      username: "Corine",
+      accessCode: `wrong-${attempt}`,
+    }, {
+      origin: "https://photos-by-elie.com",
+      "cf-connecting-ip": "203.0.113.10",
+    }));
+    assert.equal(response.status, 403, `attempt ${attempt} should reach auth verification`);
+  }
+
+  const blocked = await worker.fetch(jsonRequest("https://worker.test/real-estate/login", {
+    galleryKey: "corine-real-estate",
+    username: "Corine",
+    accessCode: "LaConcha",
+  }, {
+    origin: "https://photos-by-elie.com",
+    "cf-connecting-ip": "203.0.113.10",
+  }));
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("access-control-allow-origin"), "https://photos-by-elie.com");
+  assert.equal(blocked.headers.get("access-control-allow-credentials"), "true");
+  assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
+  const blockedBody = await blocked.json();
+  assert.equal(blockedBody.error.code, "real_estate_login_rate_limited");
+
+  const otherIp = await worker.fetch(jsonRequest("https://worker.test/real-estate/login", {
+    galleryKey: "corine-real-estate",
+    username: "Corine",
+    accessCode: "LaConcha",
+  }, {
+    origin: "https://photos-by-elie.com",
+    "cf-connecting-ip": "203.0.113.11",
+  }));
+  assert.equal(otherIp.status, 200);
+  assert.match(otherIp.headers.get("set-cookie") || "", /^pbe_re_session=/);
+
+  const putCalls = [];
+  const kvStore = new Map();
+  const kv = {
+    get: async (key) => kvStore.get(key) ?? null,
+    put: async (key, value, options) => {
+      putCalls.push({ key, value, options });
+      kvStore.set(key, value);
+    },
+  };
+  const kvLimiter = createRequestRateLimiter({ kv });
+  const firstKvCheck = await kvLimiter.check({
+    scope: "re-login",
+    key: "203.0.113.10:corine",
+    maxAttempts: 2,
+    windowSeconds: 30,
+    now: new Date("2026-05-07T12:00:25.000Z"),
+  });
+  assert.equal(firstKvCheck.allowed, true);
+  assert.equal(firstKvCheck.remaining, 1);
+  assert.equal(putCalls[0].options.expirationTtl, 60);
+});
+
+test("POST /orders/:id/resend-email rate limits after 3 attempts on the same order", async () => {
+  const catalog = loadCatalog();
+  const randomUUID = deterministicIds();
+  const now = () => new Date("2026-05-07T12:00:00.000Z");
+  const emailClient = createFakeEmailClient();
+  const worker = createPhotosByElieWorker({
+    catalog,
+    store: createMemoryStore(),
+    stripe: createMockStripeClient({ randomUUID }),
+    now,
+    randomUUID,
+    delivery: createPerFileTestDelivery(now),
+    ordersUrl: "https://photos-by-elie.com/order.html",
+    downloadBaseUrl: "https://worker.test",
+    emailClient,
+  });
+  const photoId = firstDeliverablePhotoId(catalog);
+
+  const checkout = await (await worker.fetch(jsonRequest("https://worker.test/checkout/guest", {
+    email: "buyer@example.com",
+    items: [{ photoId, options: [{ id: "full" }] }],
+  }))).json();
+  const paid = await (await worker.fetch(jsonRequest("https://worker.test/mock-stripe/pay", {
+    checkoutSessionId: checkout.checkout.sessionId,
+  }))).json();
+  assert.equal(emailClient.sent.length, 1);
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const response = await worker.fetch(jsonRequest(`https://worker.test/orders/${paid.order.id}/resend-email`, {
+      email: "buyer@example.com",
+    }, { "cf-connecting-ip": "203.0.113.50" }));
+    assert.equal(response.status, 200, `resend attempt ${attempt} should succeed`);
+  }
+  assert.equal(emailClient.sent.length, 4);
+
+  const blocked = await worker.fetch(jsonRequest(`https://worker.test/orders/${paid.order.id}/resend-email`, {
+    email: "buyer@example.com",
+  }, { "cf-connecting-ip": "203.0.113.50" }));
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("cache-control"), "private, no-store, max-age=0");
+  assert.equal(blocked.headers.get("cdn-cache-control"), "no-store");
+  assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
+  const blockedBody = await blocked.json();
+  assert.equal(blockedBody.error.code, "order_email_resend_rate_limited");
+  assert.equal(emailClient.sent.length, 4);
 });
 

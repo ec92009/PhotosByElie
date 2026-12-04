@@ -7,6 +7,8 @@ import { createCloudflareImagesRenderer } from "./cloudflare-images-renderer.mjs
 import { createCloudflareMediaVideoTranscoder } from "./cloudflare-media-video-transcoder.mjs";
 import { createKvStore } from "./kv-store.mjs";
 import { createD1LifecycleDenyStore } from "./lifecycle-deny-store.mjs";
+import { createD1OrderEmailIndex } from "./order-email-index.mjs";
+import { createRequestRateLimiter } from "./request-rate-limiter.mjs";
 import { createMockStripeClient } from "./mock-stripe.mjs";
 import { isNonRevocablePublicAsset } from "./non-revocable-public-assets.mjs";
 import { createD1GoogleOAuthTransactionStore } from "./google-oauth-transaction-store.mjs";
@@ -536,6 +538,11 @@ export default {
     const worker = createPhotosByElieWorker({
       catalog,
       store,
+      orderEmailIndex: env.ACCESS_DB ? createD1OrderEmailIndex({ database: env.ACCESS_DB }) : null,
+      rateLimiter: createRequestRateLimiter({
+        kv: env.ORDERS_KV || null,
+        prefix: `${env.KV_PREFIX || "pbe"}:ratelimit`,
+      }),
       stripe,
       delivery: createR2ZipDelivery({
         privateBucket,

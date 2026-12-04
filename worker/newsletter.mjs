@@ -94,7 +94,7 @@ const WALLPAPER_COPY = {
     unsubscribedTitle: "You’re unsubscribed",
     unsubscribedBody: "Your email has been removed from the Photos By Elie Collector’s Note. You won’t receive future notes unless you choose to sign up again.",
     unsubscribeNotFoundTitle: "Unsubscribe link not found",
-    unsubscribeNotFoundBody: "This unsubscribe link is no longer valid or has already been cleared. If you still need help, email ec92009@gmail.com.",
+    unsubscribeNotFoundBody: "This unsubscribe link is no longer valid or has already been cleared. If you still need help, email orders@photos-by-elie.com.",
     backToSite: "Return to Photos By Elie",
   },
   fr: {
@@ -137,7 +137,7 @@ const WALLPAPER_COPY = {
     unsubscribedTitle: "Vous êtes désinscrit(e)",
     unsubscribedBody: "Votre adresse e-mail a été retirée de la Note du collectionneur Photos By Elie. Vous ne recevrez plus de messages sauf nouvelle inscription.",
     unsubscribeNotFoundTitle: "Lien de désinscription introuvable",
-    unsubscribeNotFoundBody: "Ce lien de désinscription n’est plus valide ou a déjà été utilisé. En cas de besoin, écrivez à ec92009@gmail.com.",
+    unsubscribeNotFoundBody: "Ce lien de désinscription n’est plus valide ou a déjà été utilisé. En cas de besoin, écrivez à orders@photos-by-elie.com.",
     backToSite: "Retourner sur Photos By Elie",
   },
   es: {
@@ -180,7 +180,7 @@ const WALLPAPER_COPY = {
     unsubscribedTitle: "Suscripción cancelada",
     unsubscribedBody: "Tu correo electrónico ha sido eliminado de la Nota del coleccionista de Photos By Elie. No recibirás más envíos salvo que vuelvas a suscribirte.",
     unsubscribeNotFoundTitle: "Enlace de baja no encontrado",
-    unsubscribeNotFoundBody: "Este enlace de baja ya no es válido o fue procesado anteriormente. Si necesitas ayuda, escribe a ec92009@gmail.com.",
+    unsubscribeNotFoundBody: "Este enlace de baja ya no es válido o fue procesado anteriormente. Si necesitas ayuda, escribe a orders@photos-by-elie.com.",
     backToSite: "Volver a Photos By Elie",
   },
 };
@@ -277,7 +277,18 @@ export const buildWelcomeEmail = ({
   };
 };
 
-const renderUnsubscribePage = ({ language = "en", found = true, publicSiteUrl = "https://photos-by-elie.com" } = {}) => {
+const resolveFallbackLanguage = (request, url) => {
+  const queryLang = url.searchParams.get("lang") || url.searchParams.get("language");
+  if (queryLang) return normalizeLanguage(queryLang);
+  const acceptLanguage = String(request.headers.get("accept-language") || "");
+  for (const part of acceptLanguage.split(",")) {
+    const code = part.trim().split(";")[0].trim().toLowerCase().slice(0, 2);
+    if (SUPPORTED_LANGUAGES.has(code)) return code;
+  }
+  return "en";
+};
+
+export const renderUnsubscribePage = ({ language = "en", found = true, publicSiteUrl = "https://photos-by-elie.com" } = {}) => {
   const lang = normalizeLanguage(language);
   const copy = WALLPAPER_COPY[lang] || WALLPAPER_COPY.en;
   const siteBase = normalizeBaseUrl(publicSiteUrl, "https://photos-by-elie.com");
@@ -691,8 +702,13 @@ export const handleNewsletterRequest = async (request, {
         alreadyUnsubscribed: outcome.alreadyUnsubscribed,
       }, { status: outcome.found ? 200 : 404, headers: corsHeaders });
     }
+    const resolvedLanguage = outcome.found
+      ? outcome.language
+      : (outcome.language && outcome.language !== "en"
+        ? outcome.language
+        : resolveFallbackLanguage(request, url));
     const html = renderUnsubscribePage({
-      language: outcome.language,
+      language: resolvedLanguage,
       found: outcome.found,
       publicSiteUrl: siteBase,
     });

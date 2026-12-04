@@ -32,6 +32,7 @@ class PageReferences(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.references: list[str] = []
+        self.resources: list[str] = []
         self.scripts: list[str] = []
         self.indexable = True
 
@@ -39,13 +40,69 @@ class PageReferences(HTMLParser):
         attrs = dict(attributes)
         if tag == "script" and attrs.get("src"):
             self.scripts.append(attrs["src"])
+            self.resources.append(attrs["src"])
+        elif tag == "img" and attrs.get("src"):
+            self.resources.append(attrs["src"])
+        elif tag == "link" and attrs.get("href"):
+            rels = {rel.lower() for rel in (attrs.get("rel") or "").split()}
+            if "stylesheet" in rels:
+                self.resources.append(attrs["href"])
+        if attrs.get("poster"):
+            self.resources.append(attrs["poster"])
         self.references.extend(
             value for name, value in attributes if name in {"src", "href", "poster"} and value
         )
         if attrs.get("srcset"):
-            self.references.extend(part.strip().split()[0] for part in attrs["srcset"].split(","))
+            srcset_urls = [
+                part.strip().split()[0] for part in attrs["srcset"].split(",") if part.strip()
+            ]
+            self.references.extend(srcset_urls)
+            self.resources.extend(srcset_urls)
         if tag == "meta" and attrs.get("name", "").lower() == "robots":
-            self.indexable = "noindex" not in attrs.get("content", "").lower()
+            if "noindex" in (attrs.get("content") or "").lower():
+                self.indexable = False
+
+
+def parse_robots_wildcard_rules(robots_text: str) -> list[tuple[bool, str]]:
+    """Parse User-agent: * Allow/Disallow prefix rules from robots.txt (RFC 9309)."""
+    rules: list[tuple[bool, str]] = []
+    agents: set[str] = set()
+    in_rules = False
+    for raw_line in robots_text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, value = line.split(":", 1)
+        directive = field.strip().lower()
+        pattern = value.strip()
+        if directive == "user-agent":
+            if in_rules:
+                agents = set()
+                in_rules = False
+            if pattern:
+                agents.add(pattern.lower())
+        elif directive in {"allow", "disallow"}:
+            in_rules = True
+            if "*" in agents and pattern:
+                rules.append((directive == "allow", pattern))
+    return rules
+
+
+def _robots_pattern_matches(pattern: str, url_path: str) -> bool:
+    """Match an RFC 9309 prefix pattern (with optional * and trailing $) against url_path."""
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    regex = "^" + ".*".join(re.escape(part) for part in body.split("*")) + ("$" if anchored else "")
+    return re.match(regex, url_path) is not None
+
+
+def robots_allows(rules: list[tuple[bool, str]], url_path: str) -> bool:
+    """Apply RFC 9309 precedence: longest match wins; Allow wins equal-length ties."""
+    matches = [rule for rule in rules if _robots_pattern_matches(rule[1], url_path)]
+    if not matches:
+        return True
+    winner = max(matches, key=lambda rule: (len(rule[1]), rule[0]))
+    return winner[0]
 
 
 def local_reference(page: str, reference: str) -> str | None:
@@ -79,14 +136,22 @@ def local_reference(page: str, reference: str) -> str | None:
 def check_references(site: Path, paths: set[str], version: str) -> int:
     """Reject missing resources, accidental prototype robots policy, and version drift."""
     checked = 0
+    robots_rules = (
+        parse_robots_wildcard_rules((site / "robots.txt").read_text(encoding="utf-8"))
+        if "robots.txt" in paths
+        else []
+    )
     for name in sorted(paths):
         file = site / name
         references: list[str] = []
+        indexable_resources: list[str] = []
         if file.suffix == ".html":
             markup = file.read_text(encoding="utf-8")
             parser = PageReferences()
             parser.feed(markup)
             references = parser.references
+            if parser.indexable:
+                indexable_resources = parser.resources
             entity = name.startswith(("photo--", "gallery--"))
             scripts = [local_reference(name, reference) for reference in parser.scripts]
             initializers = [
@@ -143,6 +208,15 @@ def check_references(site: Path, paths: set[str], version: str) -> int:
             if target is not None and target not in paths:
                 raise ValueError(f"missing public dependency in {name}: {reference} -> {target}")
             checked += target is not None
+        for resource in indexable_resources:
+            target = local_reference(name, resource)
+            if target is not None:
+                query = urlsplit(resource).query
+                url_path = f"/{target}?{query}" if query else f"/{target}"
+                if not robots_allows(robots_rules, url_path):
+                    raise ValueError(
+                        f"robots.txt disallows required resource in {name}: {resource} -> /{target}"
+                    )
     campaign_index = json.loads((site / "assets/campaigns/index.json").read_text())
     for campaign in campaign_index["campaigns"]:
         identifier = campaign["id"]
@@ -190,6 +264,25 @@ def check_references(site: Path, paths: set[str], version: str) -> int:
             listed.add(target)
         if not entities.issubset(listed):
             raise ValueError("generated sitemap omits eligible entity HTML")
+    if "feeds/google-merchant.xml" in paths:
+        try:
+            merchant_xml = ET.parse(site / "feeds/google-merchant.xml")
+        except ET.ParseError as error:
+            raise ValueError(f"invalid Google Merchant feed XML: {error}") from error
+        for element in merchant_xml.iter("{http://base.google.com/ns/1.0}link"):
+            link_text = (element.text or "").strip()
+            url = urlsplit(link_text)
+            target = local_reference("index.html", link_text)
+            if (
+                url.scheme != "https"
+                or url.netloc != "photos-by-elie.com"
+                or url.fragment
+                or target is None
+                or target not in paths
+            ):
+                raise ValueError(
+                    f"Google Merchant feed link is outside the staged customer artifact: {link_text}"
+                )
     return checked
 
 
@@ -219,13 +312,19 @@ def catalog_contract(site: Path) -> dict:
     }
 
 
-def validate_site(repo_root: Path, site: Path, *, seo_root: Path | None = None) -> dict:
+def validate_site(
+    repo_root: Path,
+    site: Path,
+    *,
+    seo_root: Path | None = None,
+    merchant_feed: Path | None = None,
+) -> dict:
     """Require exact allowlist membership and byte identity, then check customer contracts."""
     repo_root = repo_root.resolve(strict=True)
     if site.is_symlink():
         raise ValueError("public artifact site root must not be a symlink")
     site = site.resolve(strict=True)
-    sources = source_files(repo_root, seo_root)
+    sources = source_files(repo_root, seo_root, merchant_feed=merchant_feed)
     expected = set(sources) | {IDENTITY}
     directories = {
         str(parent)
@@ -270,11 +369,19 @@ def validate_site(repo_root: Path, site: Path, *, seo_root: Path | None = None) 
     }
 
 
-def validate_package(repo_root: Path, output: Path, *, seo_root: Path | None = None) -> dict:
+def validate_package(
+    repo_root: Path,
+    output: Path,
+    *,
+    seo_root: Path | None = None,
+    merchant_feed: Path | None = None,
+) -> dict:
     """Recheck the independently stored release receipt against current artifact bytes."""
-    result = validate_site(repo_root, output / "site", seo_root=seo_root)
+    result = validate_site(
+        repo_root, output / "site", seo_root=seo_root, merchant_feed=merchant_feed
+    )
     receipt = json.loads((output / RECEIPT).read_text())
-    names = set(source_files(repo_root, seo_root)) | {IDENTITY}
+    names = set(source_files(repo_root, seo_root, merchant_feed=merchant_feed)) | {IDENTITY}
     hashes = {name: sha256(output / "site" / name) for name in names}
     identity = json.loads((output / "site" / IDENTITY).read_text())
     if (
@@ -292,9 +399,18 @@ def main() -> None:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--output", type=Path, default=Path("tmp/public-release"))
     parser.add_argument("--seo-root", type=Path)
+    parser.add_argument("--merchant-feed", type=Path)
     args = parser.parse_args()
     print(
-        json.dumps(validate_package(args.repo_root, args.output, seo_root=args.seo_root), indent=2)
+        json.dumps(
+            validate_package(
+                args.repo_root,
+                args.output,
+                seo_root=args.seo_root,
+                merchant_feed=args.merchant_feed,
+            ),
+            indent=2,
+        )
     )
     subprocess.run(
         [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,9 @@ IDENTITY = "release.json"
 SEO_GENERATOR = "scripts/build_public_seo.mjs"
 SEO_MARKER = ".pbe-seo-generated"
 SEO_ENTITY = r"(?:photo|gallery)--[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.html"
+MERCHANT_FEED = "feeds/google-merchant.xml"
+MERCHANT_FEED_GENERATOR = "scripts/build_google_merchant_feed.mjs"
+STAGED_MERCHANT_FEED = "tmp/public-feeds/google-merchant.xml"
 NEGATIVE_PATHS = (
     "assets/private-delivery-manifest.json",
     "TIMELOG.md",
@@ -163,7 +167,41 @@ def load_policy(repo_root: Path) -> dict:
     return policy
 
 
-def source_files(repo_root: Path, seo_root: Path | None = None) -> dict[str, Path]:
+def _resolve_merchant_feed(repo_root: Path, merchant_feed: Path | None) -> Path | None:
+    """Resolve an optional staged Google Merchant feed override without following symlinks."""
+    if merchant_feed is None and os.environ.get("PHOTOSBYELIE_VISIBLE_IDS_FILE", "").strip():
+        candidate = repo_root / STAGED_MERCHANT_FEED
+        for part in (candidate, *candidate.parents):
+            if part == repo_root:
+                break
+            if part.is_symlink():
+                raise ValueError(
+                    f"symlink is forbidden in artifact input/output: {STAGED_MERCHANT_FEED}"
+                )
+        if candidate.exists():
+            merchant_feed = candidate
+    if merchant_feed is None:
+        return None
+    if merchant_feed.is_symlink():
+        raise ValueError(f"symlink is forbidden in artifact input/output: {MERCHANT_FEED}")
+    raw = merchant_feed if merchant_feed.is_absolute() else (repo_root / merchant_feed)
+    if raw.is_relative_to(repo_root):
+        for part in (raw, *raw.parents):
+            if part == repo_root:
+                break
+            if part.is_symlink():
+                raise ValueError(f"symlink is forbidden in artifact input/output: {MERCHANT_FEED}")
+    resolved = raw.resolve(strict=True)
+    if resolved.is_relative_to(repo_root):
+        return regular_file(repo_root, resolved.relative_to(repo_root).as_posix())
+    return regular_file(resolved.parent, resolved.name)
+
+
+def source_files(
+    repo_root: Path,
+    seo_root: Path | None = None,
+    merchant_feed: Path | None = None,
+) -> dict[str, Path]:
     """Resolve approved source files and the bounded, catalog-bound SEO integration hook."""
     repo_root = repo_root.resolve(strict=True)
     policy = load_policy(repo_root)
@@ -171,6 +209,9 @@ def source_files(repo_root: Path, seo_root: Path | None = None) -> dict[str, Pat
         name for name in policy.get("integrationFiles", []) if (repo_root / name).exists()
     ]
     files = {name: regular_file(repo_root, name) for name in names}
+    resolved_feed = _resolve_merchant_feed(repo_root, merchant_feed)
+    if resolved_feed is not None and MERCHANT_FEED in files:
+        files[MERCHANT_FEED] = resolved_feed
     if not (repo_root / SEO_GENERATOR).exists() and seo_root is None:
         if re.search(r"\bentityPath\s*,", (repo_root / "photos.js").read_text()):
             raise ValueError("canonical entity runtime requires the SEO generator and overlay")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -13,8 +14,11 @@ from scripts.public_artifact_policy import (
     CATALOG,
     IDENTITY,
     MARKER,
+    MERCHANT_FEED,
+    MERCHANT_FEED_GENERATOR,
     RECEIPT,
     SEO_GENERATOR,
+    STAGED_MERCHANT_FEED,
     regular_file,
     release_identity,
     sha256,
@@ -38,8 +42,57 @@ def check_output(output: Path, replace: bool) -> None:
             raise ValueError("existing output requires --replace and a generated artifact marker")
 
 
+def _stage_merchant_feed(repo_root: Path, output: Path, visible_ids_file: str) -> Path:
+    """Build a staged Google Merchant feed under tmp/ without mutating tracked files."""
+    regular_file(repo_root, MERCHANT_FEED_GENERATOR)
+    staged_feed = repo_root / STAGED_MERCHANT_FEED
+    for part in (staged_feed, *staged_feed.parents):
+        if part == repo_root:
+            break
+        if part.is_symlink():
+            raise ValueError("staged Merchant feed path must not traverse a symlink")
+    staged_feed = staged_feed.resolve()
+    if (
+        repo_root.is_relative_to(staged_feed)
+        or output.is_relative_to(staged_feed)
+        or staged_feed.is_relative_to(output)
+    ):
+        raise ValueError("staged Merchant feed overlaps repository or customer package")
+    if not staged_feed.is_relative_to(repo_root / "tmp"):
+        raise ValueError("staged Merchant feed inside the repository must stay under tmp/")
+    catalog_hash = sha256(repo_root / CATALOG)
+    tracked_feed = repo_root / MERCHANT_FEED
+    tracked_hash = sha256(tracked_feed) if tracked_feed.is_file() else None
+    visible_path = Path(visible_ids_file)
+    visible_arg = str(visible_path.resolve()) if visible_path.exists() else visible_ids_file
+    subprocess.run(
+        [
+            "node",
+            str(repo_root / MERCHANT_FEED_GENERATOR),
+            "--repo-root",
+            str(repo_root),
+            "--visible-ids-file",
+            visible_arg,
+            "--output",
+            str(staged_feed),
+        ],
+        cwd=repo_root,
+        check=True,
+    )
+    if sha256(repo_root / CATALOG) != catalog_hash:
+        raise ValueError("public catalog changed during Merchant feed generation")
+    if tracked_hash is not None and sha256(tracked_feed) != tracked_hash:
+        raise ValueError("tracked Google Merchant feed changed during staged feed generation")
+    return staged_feed
+
+
 def prepare(
-    repo_root: Path, output: Path, *, seo_root: Path | None = None, replace: bool = False
+    repo_root: Path,
+    output: Path,
+    *,
+    seo_root: Path | None = None,
+    merchant_feed: Path | None = None,
+    replace: bool = False,
 ) -> dict:
     """Stage in isolation and expose a candidate only after all static checks pass."""
     repo_root = repo_root.resolve(strict=True)
@@ -82,7 +135,14 @@ def prepare(
         )
         if sha256(repo_root / CATALOG) != catalog_hash:
             raise ValueError("public catalog changed during SEO generation")
-    sources = source_files(repo_root, seo_root)
+    visible_ids_file = os.environ.get("PHOTOSBYELIE_VISIBLE_IDS_FILE", "").strip()
+    if (
+        merchant_feed is None
+        and visible_ids_file
+        and (repo_root / MERCHANT_FEED_GENERATOR).exists()
+    ):
+        merchant_feed = _stage_merchant_feed(repo_root, output, visible_ids_file)
+    sources = source_files(repo_root, seo_root, merchant_feed=merchant_feed)
     if any(source.is_relative_to(output) for source in sources.values()):
         raise ValueError("artifact output overlaps public source inputs")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -95,7 +155,7 @@ def prepare(
             shutil.copyfile(source, target)
         identity = release_identity(repo_root)
         (site / IDENTITY).write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
-        validation = validate_site(repo_root, site, seo_root=seo_root)
+        validation = validate_site(repo_root, site, seo_root=seo_root, merchant_feed=merchant_feed)
         checker = regular_file(repo_root, "scripts/check_public_catalog.cjs")
         try:
             subprocess.run(
@@ -143,9 +203,16 @@ def main() -> None:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--output", type=Path, default=Path("tmp/public-release"))
     parser.add_argument("--seo-root", type=Path)
+    parser.add_argument("--merchant-feed", type=Path)
     parser.add_argument("--replace", action="store_true")
     args = parser.parse_args()
-    receipt = prepare(args.repo_root, args.output, seo_root=args.seo_root, replace=args.replace)
+    receipt = prepare(
+        args.repo_root,
+        args.output,
+        seo_root=args.seo_root,
+        merchant_feed=args.merchant_feed,
+        replace=args.replace,
+    )
     print(
         json.dumps(
             {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { loadSeo, publicEntities } from "./build_public_seo.mjs";
+import { loadSeo, loadVisibleIds, publicEntities } from "./build_public_seo.mjs";
 import { collectCandidates, xmlEscape } from "./build_pinterest_rss.mjs";
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,6 +15,9 @@ const DEFAULT_OUTPUT_FILE = "feeds/google-merchant.xml";
 const DEFAULT_OPTION_ID = "jpg-6mp";
 const DEFAULT_MAX_ITEMS = 250;
 const RAW_FILENAME_TITLE_PATTERN = /^(?:img|dsc|pxl|p\d|mvimg|dji|\d{8})[\s_-]/i;
+const YEAR_KEYWORD_PATTERN = /^\d{4}$/;
+const MONTH_YEAR_KEYWORD_PATTERN = /^(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}$/i;
+const FILLER_KEYWORD_PATTERN = /^(?:morning|afternoon|evening|night|daytime|winter|spring|summer|autumn|fall)$/i;
 const DIGITAL_SHIPPING_COUNTRIES = ["US", "CA", "GB", "ES", "FR", "DE", "IT", "PT"];
 
 function parseArgs(argv) {
@@ -97,6 +100,40 @@ function buildProductTitle(photo, curated, product) {
   return title.slice(0, 150);
 }
 
+export function filterProductKeywords(photo) {
+  if (!Array.isArray(photo?.keywords)) return [];
+  const redundant = new Set();
+  const collectionTitle = cleanText(photo.collectionTitle).toLowerCase();
+  if (collectionTitle) redundant.add(collectionTitle);
+  const location = cleanText(photo.location);
+  if (location) {
+    redundant.add(location.toLowerCase());
+    for (const part of location.split(",")) {
+      const token = cleanText(part).toLowerCase();
+      if (token) redundant.add(token);
+    }
+  }
+  const seen = new Set();
+  const filtered = [];
+  for (const term of photo.keywords) {
+    const cleaned = cleanText(term);
+    if (!cleaned) continue;
+    if (
+      YEAR_KEYWORD_PATTERN.test(cleaned)
+      || MONTH_YEAR_KEYWORD_PATTERN.test(cleaned)
+      || FILLER_KEYWORD_PATTERN.test(cleaned)
+    ) {
+      continue;
+    }
+    const lower = cleaned.toLowerCase();
+    if (redundant.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    filtered.push(cleaned);
+    if (filtered.length >= 8) break;
+  }
+  return filtered;
+}
+
 function buildProductDescription(photo, curated, product) {
   const parts = [];
   if (cleanText(photo.description)) {
@@ -111,9 +148,7 @@ function buildProductDescription(photo, curated, product) {
     const place = cleanText(photo.location) || cleanText(photo.collectionTitle);
     parts.push(`${subject} photographed in ${place} by Elie Cohen.`);
   }
-  const keywords = Array.isArray(photo.keywords)
-    ? photo.keywords.map((term) => cleanText(term)).filter(Boolean).slice(0, 8)
-    : [];
+  const keywords = filterProductKeywords(photo);
   if (keywords.length) {
     parts.push(`Subjects & details: ${keywords.join(", ")}.`);
   }
@@ -292,17 +327,22 @@ async function fetchLiveVisibleSet(url = LIFECYCLE_VISIBLE_URL) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = args.get("repo-root") ? path.resolve(String(args.get("repo-root"))) : DEFAULT_REPO_ROOT;
-  const outputRel = String(args.get("output") || DEFAULT_OUTPUT_FILE);
+  const outputArg = String(args.get("output") || DEFAULT_OUTPUT_FILE);
+  const feedFile = args.get("feed-file")
+    ? String(args.get("feed-file"))
+    : (!path.isAbsolute(outputArg) && outputArg.startsWith("feeds/") ? outputArg : DEFAULT_OUTPUT_FILE);
   const optionId = String(args.get("option-id") || DEFAULT_OPTION_ID);
   const maxItems = Math.max(1, Number(args.get("max-items") || DEFAULT_MAX_ITEMS));
   const asOf = String(args.get("as-of") || new Date().toISOString().slice(0, 10));
   const checkOnly = Boolean(args.get("check"));
 
   let visibleSet;
-  if (args.get("visible-file")) {
-    const raw = JSON.parse(fs.readFileSync(path.resolve(String(args.get("visible-file"))), "utf8"));
-    const list = Array.isArray(raw) ? raw : raw?.visibleMediaIds;
-    visibleSet = new Set((list || []).map((id) => String(id).trim()).filter(Boolean));
+  const rawVisibleIds = args.get("visible-ids-file") ?? args.get("visible-file") ?? process.env.PHOTOSBYELIE_VISIBLE_IDS_FILE;
+  if (rawVisibleIds === true) {
+    throw new Error("Missing path for --visible-ids-file");
+  }
+  if (typeof rawVisibleIds === "string" && rawVisibleIds.trim()) {
+    visibleSet = loadVisibleIds(rawVisibleIds.trim());
   } else {
     visibleSet = await fetchLiveVisibleSet(String(args.get("visible-url") || LIFECYCLE_VISIBLE_URL));
   }
@@ -311,12 +351,12 @@ async function main() {
   if (!items.length) {
     throw new Error("Refusing to write an empty Google Merchant Center feed.");
   }
-  const xml = renderMerchantXml(items, { feedFile: outputRel, asOf });
-  const targetPath = path.join(repoRoot, outputRel);
+  const xml = renderMerchantXml(items, { feedFile, asOf });
+  const targetPath = path.resolve(repoRoot, outputArg);
   if (checkOnly) {
     const current = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, "utf8") : "";
     if (current !== xml) {
-      throw new Error(`Out-of-date Google Merchant Center feed: ${outputRel}`);
+      throw new Error(`Out-of-date Google Merchant Center feed: ${outputArg}`);
     }
   } else {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -331,8 +371,8 @@ async function main() {
   }
   console.log(JSON.stringify({
     asOf,
-    file: outputRel,
-    url: `${SITE_ORIGIN}/${outputRel}`,
+    file: outputArg,
+    url: `${SITE_ORIGIN}/${feedFile}`,
     optionId,
     count: items.length,
     byTier,

@@ -39,6 +39,8 @@ pixelmator.pro.edits/
 pixelmator.pro.imported-edits/
 
 # Local Owner workflow database.
+/Owner.sqlite
+/Owner.sqlite-*
 assets/owner-actions/Owner.sqlite
 assets/owner-actions/Owner.sqlite-*
 assets/owner-actions/Sidecar.sqlite

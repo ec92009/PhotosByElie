@@ -115311,6 +115311,519 @@ export const collections = {
           "clouds",
           "sky"
         ]
+      },
+      {
+        "id": "v-3b5950c532-eab8332e1675555e3e9146e03",
+        "className": "p2",
+        "title": "Notre-Dame Cathedral and Paris Book Stalls",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 19.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Notre-Dame Cathedral and Paris Book Stalls"
+          },
+          {
+            "label": "Keywords",
+            "value": "Paris, France, Notre-Dame Cathedral, book stalls, Seine, trees, cathedral, street market, travel, architecture, books, summer, outdoors"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 21:08:35Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 140835-8.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5441 x 3627 / 19.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "v-3b5950c532-eab8332e1675555e3e9146e03_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/v-3b5950c532-eab8332e1675555e3e9146e03_900.jpg",
+            "detailKey": "expo/v-3b5950c532-eab8332e1675555e3e9146e03_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 140835-8.jpg",
+            "type": "JPG",
+            "bytes": 16564834
+          }
+        ],
+        "keywords": [
+          "Paris",
+          "France",
+          "Notre-Dame Cathedral",
+          "book stalls",
+          "Seine",
+          "trees",
+          "cathedral",
+          "street market",
+          "travel",
+          "architecture",
+          "books",
+          "summer",
+          "outdoors"
+        ]
+      },
+      {
+        "id": "djlljivum-18e89bb4d9-e3706d0dec188a35eba247ca7",
+        "className": "p3",
+        "title": "Notre-Dame de Paris on the Seine",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 15.3,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Notre-Dame de Paris on the Seine"
+          },
+          {
+            "label": "Keywords",
+            "value": "Notre-Dame, Notre-Dame de Paris, Paris, France, Seine, river, cathedral, gothic architecture, bridge, skyline, blue sky, cityscape, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 21:43:53Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 144353.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3712 x 4109 / 15.3 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "djlljivum-18e89bb4d9-e3706d0dec188a35eba247ca7_1800.jpg / 1626 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/djlljivum-18e89bb4d9-e3706d0dec188a35eba247ca7_900.jpg",
+            "detailKey": "expo/djlljivum-18e89bb4d9-e3706d0dec188a35eba247ca7_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 144353.jpg",
+            "type": "JPG",
+            "bytes": 13716716
+          }
+        ],
+        "keywords": [
+          "Notre-Dame",
+          "Notre-Dame de Paris",
+          "Paris",
+          "France",
+          "Seine",
+          "river",
+          "cathedral",
+          "gothic architecture",
+          "bridge",
+          "skyline",
+          "blue sky",
+          "cityscape",
+          "travel"
+        ]
+      },
+      {
+        "id": "w-a6c7b395db-e326b57ebf21118f36923be68",
+        "className": "p4",
+        "title": "Notre-Dame Cathedral and Seine Bookstalls, Paris",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 22.2,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Notre-Dame Cathedral and Seine Bookstalls, Paris"
+          },
+          {
+            "label": "Keywords",
+            "value": "Paris, Notre-Dame Cathedral, Seine, bookstalls, souvenir stalls, cathedral, trees, summer, blue sky, architecture, travel, street scene, France"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 12:08:35Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 140835-5.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5766 x 3844 / 22.2 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "w-a6c7b395db-e326b57ebf21118f36923be68_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/w-a6c7b395db-e326b57ebf21118f36923be68_900.jpg",
+            "detailKey": "expo/w-a6c7b395db-e326b57ebf21118f36923be68_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 140835-5.jpg",
+            "type": "JPG",
+            "bytes": 19468867
+          }
+        ],
+        "keywords": [
+          "Paris",
+          "Notre-Dame Cathedral",
+          "Seine",
+          "bookstalls",
+          "souvenir stalls",
+          "cathedral",
+          "trees",
+          "summer",
+          "blue sky",
+          "architecture",
+          "travel",
+          "street scene",
+          "France"
+        ]
+      },
+      {
+        "id": "85f2122c-1c87-43d7-a8a9-c86c1b9c0c45-001-avqu5tergpaxjivfbgw8swbl0m3f-0469f2850a-e452d83d874b6ed31d273c047",
+        "className": "p5",
+        "title": "Bakery Workshop in Paris",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 22.8,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Bakery Workshop in Paris"
+          },
+          {
+            "label": "Keywords",
+            "value": "Paris, France, bakery, baking, workshop, apron, chef hat, people, family, children, food preparation, indoor, tent, industry, demonstration"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 21:35:27Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 143527.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5853 x 3902 / 22.8 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "85f2122c-1c87-43d7-a8a9-c86c1b9c0c45-001-avqu5tergpaxjivfbgw8swbl0m3f-0469f2850a-e452d83d874b6ed31d273c047_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/85f2122c-1c87-43d7-a8a9-c86c1b9c0c45-001-avqu5tergpaxjivfbgw8swbl0m3f-0469f2850a-e452d83d874b6ed31d273c047_900.jpg",
+            "detailKey": "expo/85f2122c-1c87-43d7-a8a9-c86c1b9c0c45-001-avqu5tergpaxjivfbgw8swbl0m3f-0469f2850a-e452d83d874b6ed31d273c047_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 143527.jpg",
+            "type": "JPG",
+            "bytes": 12184644
+          }
+        ],
+        "keywords": [
+          "Paris",
+          "France",
+          "bakery",
+          "baking",
+          "workshop",
+          "apron",
+          "chef hat",
+          "people",
+          "family",
+          "children",
+          "food preparation",
+          "indoor",
+          "tent",
+          "industry",
+          "demonstration"
+        ]
+      },
+      {
+        "id": "anvq-361fa91c90-e73ba5d15187d1a38a294d0cc",
+        "className": "p1",
+        "title": "Notre-Dame Cathedral and the Seine, Paris",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 15.8,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Notre-Dame Cathedral and the Seine, Paris"
+          },
+          {
+            "label": "Keywords",
+            "value": "Notre-Dame, Notre-Dame Cathedral, cathedral, Paris, Seine River, France, gothic architecture, river, bridge, skyline, historic landmark, architecture"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 18:10:49Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 111049-3.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 4605 x 3429 / 15.8 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "anvq-361fa91c90-e73ba5d15187d1a38a294d0cc_1800.jpg / 1800 x 1340 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/anvq-361fa91c90-e73ba5d15187d1a38a294d0cc_900.jpg",
+            "detailKey": "expo/anvq-361fa91c90-e73ba5d15187d1a38a294d0cc_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 111049-3.jpg",
+            "type": "JPG",
+            "bytes": 14145744
+          }
+        ],
+        "keywords": [
+          "Notre-Dame",
+          "Notre-Dame Cathedral",
+          "cathedral",
+          "Paris",
+          "Seine River",
+          "France",
+          "gothic architecture",
+          "river",
+          "bridge",
+          "skyline",
+          "historic landmark",
+          "architecture"
+        ]
+      },
+      {
+        "id": "8e2c127b-dc80-476b-953c-cbf01e9d9f93-001-atqaxplmfg-eyf6t2ssibhxs9nh7-e3c7e83043-ed8c38543a69cb162469955e6",
+        "className": "p2",
+        "title": "Notre-Dame Cathedral and Seine River, Paris",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18.8,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Notre-Dame Cathedral and Seine River, Paris"
+          },
+          {
+            "label": "Keywords",
+            "value": "Paris, France, Notre-Dame Cathedral, Notre-Dame de Paris, Seine River, river, cathedral, church, Gothic architecture, bridge, trees, sky, daytime, cityscape, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 12:43:57Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 144357-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5595 x 3358 / 18.8 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "8e2c127b-dc80-476b-953c-cbf01e9d9f93-001-atqaxplmfg-eyf6t2ssibhxs9nh7-e3c7e83043-ed8c38543a69cb162469955e6_1800.jpg / 1800 x 1080 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/8e2c127b-dc80-476b-953c-cbf01e9d9f93-001-atqaxplmfg-eyf6t2ssibhxs9nh7-e3c7e83043-ed8c38543a69cb162469955e6_900.jpg",
+            "detailKey": "expo/8e2c127b-dc80-476b-953c-cbf01e9d9f93-001-atqaxplmfg-eyf6t2ssibhxs9nh7-e3c7e83043-ed8c38543a69cb162469955e6_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 144357-2.jpg",
+            "type": "JPG",
+            "bytes": 16992838
+          }
+        ],
+        "keywords": [
+          "Paris",
+          "France",
+          "Notre-Dame Cathedral",
+          "Notre-Dame de Paris",
+          "Seine River",
+          "river",
+          "cathedral",
+          "church",
+          "Gothic architecture",
+          "bridge",
+          "trees",
+          "sky",
+          "daytime",
+          "cityscape",
+          "travel"
+        ]
+      },
+      {
+        "id": "h-0917e0b860-ea4aafd20b33cad26c794ba66",
+        "className": "p3",
+        "title": "Seine River Panorama, Paris",
+        "caption": "France / Paris, Ile-de-France, France / 2018-05-11",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 157.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Seine River Panorama, Paris"
+          },
+          {
+            "label": "Keywords",
+            "value": "Paris, France, Seine River, riverfront, panorama, cityscape, bridges, Notre-Dame, historic buildings, waterfront, spring, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:11 18:24:30Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180511 112430-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 27627 x 5707 / 157.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Paris, Ile-de-France, France"
+          },
+          {
+            "label": "Preview file",
+            "value": "h-0917e0b860-ea4aafd20b33cad26c794ba66_1800.jpg / 1800 x 372 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/h-0917e0b860-ea4aafd20b33cad26c794ba66_900.jpg",
+            "detailKey": "expo/h-0917e0b860-ea4aafd20b33cad26c794ba66_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180511 112430-2.jpg",
+            "type": "JPG",
+            "bytes": 118427704
+          }
+        ],
+        "keywords": [
+          "Paris",
+          "France",
+          "Seine River",
+          "riverfront",
+          "panorama",
+          "cityscape",
+          "bridges",
+          "Notre-Dame",
+          "historic buildings",
+          "waterfront",
+          "spring",
+          "travel"
+        ]
       }
     ]
   },
@@ -481354,6 +481867,2969 @@ export const collections = {
           "parquet floor",
           "interior detail",
           "luxury interior"
+        ]
+      },
+      {
+        "id": "62e52d85-19e2-4d43-b962-379de2ae632d-001-aw2yj8t3xhl4h0n0idpe687s1rif-901f400499-e167a9cd96c871c8cb040ae8d",
+        "className": "p1",
+        "title": "Sintra Valley Panorama, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Sintra Valley Panorama, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Sintra, Lisbon, Portugal, panorama, valley view, landscape, hills, forest, countryside, overlook, scenic, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 21:08:45Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 140845-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "62e52d85-19e2-4d43-b962-379de2ae632d-001-aw2yj8t3xhl4h0n0idpe687s1rif-901f400499-e167a9cd96c871c8cb040ae8d_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/62e52d85-19e2-4d43-b962-379de2ae632d-001-aw2yj8t3xhl4h0n0idpe687s1rif-901f400499-e167a9cd96c871c8cb040ae8d_900.jpg",
+            "detailKey": "expo/62e52d85-19e2-4d43-b962-379de2ae632d-001-aw2yj8t3xhl4h0n0idpe687s1rif-901f400499-e167a9cd96c871c8cb040ae8d_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 140845-2.jpg",
+            "type": "JPG",
+            "bytes": 16939910
+          }
+        ],
+        "keywords": [
+          "Sintra",
+          "Lisbon",
+          "Portugal",
+          "panorama",
+          "valley view",
+          "landscape",
+          "hills",
+          "forest",
+          "countryside",
+          "overlook",
+          "scenic",
+          "travel"
+        ]
+      },
+      {
+        "id": "wgmfggplazbeezmw-5ba7fe072d-edd7582aafd4ae8de88e9e02f",
+        "className": "p2",
+        "title": "Pena Palace, Sintra, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 17.8,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Pena Palace, Sintra, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Sintra, Lisbon, Portugal, Pena Palace, castle, palace, architecture, colorful, red, yellow, tower, courtyard, tourists, travel, landmark, historic, blue sky, summer"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 14:13:44Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 151344.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 4803 x 3712 / 17.8 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "wgmfggplazbeezmw-5ba7fe072d-edd7582aafd4ae8de88e9e02f_1800.jpg / 1800 x 1391 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/wgmfggplazbeezmw-5ba7fe072d-edd7582aafd4ae8de88e9e02f_900.jpg",
+            "detailKey": "expo/wgmfggplazbeezmw-5ba7fe072d-edd7582aafd4ae8de88e9e02f_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 151344.jpg",
+            "type": "JPG",
+            "bytes": 10895431
+          }
+        ],
+        "keywords": [
+          "Sintra",
+          "Lisbon",
+          "Portugal",
+          "Pena Palace",
+          "castle",
+          "palace",
+          "architecture",
+          "colorful",
+          "red",
+          "yellow",
+          "tower",
+          "courtyard",
+          "tourists",
+          "travel",
+          "landmark",
+          "historic",
+          "blue sky",
+          "summer"
+        ]
+      },
+      {
+        "id": "6707c011-7b44-4377-bee3-3d9e7055baef-001-adgz56bnbtpceuf5i2okkxo0-vdw-c852e0b48d-e3d7fbe7fe5da5db88fc6fb45",
+        "className": "p3",
+        "title": "Historic building in Porto, Portugal",
+        "caption": "Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 23.9,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Historic building in Porto, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Portugal, historic building, architecture, ornate facade, urban street, old town, curved building, balconies, windows, storefronts, evening light"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 04:05:01Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 210501-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 7000 x 3419 / 23.9 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "6707c011-7b44-4377-bee3-3d9e7055baef-001-adgz56bnbtpceuf5i2okkxo0-vdw-c852e0b48d-e3d7fbe7fe5da5db88fc6fb45_1800.jpg / 1800 x 879 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/6707c011-7b44-4377-bee3-3d9e7055baef-001-adgz56bnbtpceuf5i2okkxo0-vdw-c852e0b48d-e3d7fbe7fe5da5db88fc6fb45_900.jpg",
+            "detailKey": "expo/6707c011-7b44-4377-bee3-3d9e7055baef-001-adgz56bnbtpceuf5i2okkxo0-vdw-c852e0b48d-e3d7fbe7fe5da5db88fc6fb45_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 210501-2.jpg",
+            "type": "JPG",
+            "bytes": 14558269
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Portugal",
+          "historic building",
+          "architecture",
+          "ornate facade",
+          "urban street",
+          "old town",
+          "curved building",
+          "balconies",
+          "windows",
+          "storefronts",
+          "evening light"
+        ]
+      },
+      {
+        "id": "692d770f-344d-4e58-9c75-8c8edca1884d-001-ae1lwiiwwj0sjzdg9fdf86omamgz-9af704ab73-e416e4ffc601574e958049a62",
+        "className": "p4",
+        "title": "Cascais Harbor Anchor at Sunset",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 19,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Harbor Anchor at Sunset"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, harbor, harbour, anchor, sailboat mast, marina, boats, seascape, sunset, coastal, waterfront, sky, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 04:38:35Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 213835-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3563 x 5344 / 19 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "692d770f-344d-4e58-9c75-8c8edca1884d-001-ae1lwiiwwj0sjzdg9fdf86omamgz-9af704ab73-e416e4ffc601574e958049a62_1800.jpg / 1200 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/692d770f-344d-4e58-9c75-8c8edca1884d-001-ae1lwiiwwj0sjzdg9fdf86omamgz-9af704ab73-e416e4ffc601574e958049a62_900.jpg",
+            "detailKey": "expo/692d770f-344d-4e58-9c75-8c8edca1884d-001-ae1lwiiwwj0sjzdg9fdf86omamgz-9af704ab73-e416e4ffc601574e958049a62_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 213835-2.jpg",
+            "type": "JPG",
+            "bytes": 9484862
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "harbor",
+          "harbour",
+          "anchor",
+          "sailboat mast",
+          "marina",
+          "boats",
+          "seascape",
+          "sunset",
+          "coastal",
+          "waterfront",
+          "sky",
+          "travel"
+        ]
+      },
+      {
+        "id": "tyef48lbjvga3bg4swe1-9f2c2efe08-e0411e6c088f5dfe5e1d72c17",
+        "className": "p5",
+        "title": "Cascais Seaside Beach and Cliffside Homes",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Seaside Beach and Cliffside Homes"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, coastline, beach, cliffs, harbor, marina, Mediterranean architecture, seaside village, stairway, sand, waterfront, travel, landscape"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 01:54:14Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 185414-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "tyef48lbjvga3bg4swe1-9f2c2efe08-e0411e6c088f5dfe5e1d72c17_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/tyef48lbjvga3bg4swe1-9f2c2efe08-e0411e6c088f5dfe5e1d72c17_900.jpg",
+            "detailKey": "expo/tyef48lbjvga3bg4swe1-9f2c2efe08-e0411e6c088f5dfe5e1d72c17_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 185414-2.jpg",
+            "type": "JPG",
+            "bytes": 12164421
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "coastline",
+          "beach",
+          "cliffs",
+          "harbor",
+          "marina",
+          "Mediterranean architecture",
+          "seaside village",
+          "stairway",
+          "sand",
+          "waterfront",
+          "travel",
+          "landscape"
+        ]
+      },
+      {
+        "id": "69c29fc0-6511-4eab-874c-0d46f8340e99-001-atk6mjagix6mc-wtyqoew1ppbrmb-cf5fbfcf16-e2ba01e191af2c28282a21227",
+        "className": "p1",
+        "title": "Ornate Rococo Bed Chamber, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Rococo Bed Chamber, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "bedroom, ornate, rococo, baroque, gold, pink, interior, antique furniture, canopy bed, decorative, historic, Lisbon, Portugal"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 23:48:14Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 164814.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "69c29fc0-6511-4eab-874c-0d46f8340e99-001-atk6mjagix6mc-wtyqoew1ppbrmb-cf5fbfcf16-e2ba01e191af2c28282a21227_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/69c29fc0-6511-4eab-874c-0d46f8340e99-001-atk6mjagix6mc-wtyqoew1ppbrmb-cf5fbfcf16-e2ba01e191af2c28282a21227_900.jpg",
+            "detailKey": "expo/69c29fc0-6511-4eab-874c-0d46f8340e99-001-atk6mjagix6mc-wtyqoew1ppbrmb-cf5fbfcf16-e2ba01e191af2c28282a21227_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 164814.jpg",
+            "type": "JPG",
+            "bytes": 19883205
+          }
+        ],
+        "keywords": [
+          "bedroom",
+          "ornate",
+          "rococo",
+          "baroque",
+          "gold",
+          "pink",
+          "interior",
+          "antique furniture",
+          "canopy bed",
+          "decorative",
+          "historic",
+          "Lisbon",
+          "Portugal"
+        ]
+      },
+      {
+        "id": "69cfdb3b-6626-479b-a1c4-577ddab09ce5-001-avzobgbvpxnmpix3ququbxusa89l-86e0b33575-ecaf572dda28c5bef2d312453",
+        "className": "p2",
+        "title": "Foxglove Bloom in Sintra, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Foxglove Bloom in Sintra, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "foxglove, digitalis, purple flower, flower spike, bloom, blossom, garden, macro, close up, green background, wildflower, spring, Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 13:03:39Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 140339.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3712 x 5568 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "69cfdb3b-6626-479b-a1c4-577ddab09ce5-001-avzobgbvpxnmpix3ququbxusa89l-86e0b33575-ecaf572dda28c5bef2d312453_1800.jpg / 1200 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/69cfdb3b-6626-479b-a1c4-577ddab09ce5-001-avzobgbvpxnmpix3ququbxusa89l-86e0b33575-ecaf572dda28c5bef2d312453_900.jpg",
+            "detailKey": "expo/69cfdb3b-6626-479b-a1c4-577ddab09ce5-001-avzobgbvpxnmpix3ququbxusa89l-86e0b33575-ecaf572dda28c5bef2d312453_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 140339.jpg",
+            "type": "JPG",
+            "bytes": 10425305
+          }
+        ],
+        "keywords": [
+          "foxglove",
+          "digitalis",
+          "purple flower",
+          "flower spike",
+          "bloom",
+          "blossom",
+          "garden",
+          "macro",
+          "close up",
+          "green background",
+          "wildflower",
+          "spring",
+          "Sintra",
+          "Lisbon",
+          "Portugal"
+        ]
+      },
+      {
+        "id": "6a4b0884-b256-4119-934a-be934aaedf1b-001-arpbojsl0xgkroj6eyzhmzwrf29c-d8f31f16f0-eef4e7bf6e9b1bb876d536444",
+        "className": "p4",
+        "title": "Calouste Gulbenkian Planetarium, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Calouste Gulbenkian Planetarium, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, planetarium, observatory dome, museum, architecture, plaza, trees, clouds, tourists, public square, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 21:18:59Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 141859.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "6a4b0884-b256-4119-934a-be934aaedf1b-001-arpbojsl0xgkroj6eyzhmzwrf29c-d8f31f16f0-eef4e7bf6e9b1bb876d536444_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/6a4b0884-b256-4119-934a-be934aaedf1b-001-arpbojsl0xgkroj6eyzhmzwrf29c-d8f31f16f0-eef4e7bf6e9b1bb876d536444_900.jpg",
+            "detailKey": "expo/6a4b0884-b256-4119-934a-be934aaedf1b-001-arpbojsl0xgkroj6eyzhmzwrf29c-d8f31f16f0-eef4e7bf6e9b1bb876d536444_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 141859.jpg",
+            "type": "JPG",
+            "bytes": 15202386
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "planetarium",
+          "observatory dome",
+          "museum",
+          "architecture",
+          "plaza",
+          "trees",
+          "clouds",
+          "tourists",
+          "public square",
+          "travel"
+        ]
+      },
+      {
+        "id": "6a8a7e71-e5fc-41b3-a5d9-8dee7c3a9556-001-aynfhjpj5js1h4g06aei-vsuvqca-7de1fe16ab-e430a32442acbf96ce037f359",
+        "className": "p5",
+        "title": "Jerónimos Monastery, Lisbon, Portugal",
+        "caption": "Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 14.1,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Jerónimos Monastery, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Jerónimos Monastery, Jeronimos Monastery, Lisbon, Portugal, Mughal?, historic architecture, monastery, Gothic architecture, Manueline architecture, facade, landmark, travel, blue sky, clouds, street scene"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 19:58:08Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 125808-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 2538 / 14.1 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "6a8a7e71-e5fc-41b3-a5d9-8dee7c3a9556-001-aynfhjpj5js1h4g06aei-vsuvqca-7de1fe16ab-e430a32442acbf96ce037f359_1800.jpg / 1800 x 820 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/6a8a7e71-e5fc-41b3-a5d9-8dee7c3a9556-001-aynfhjpj5js1h4g06aei-vsuvqca-7de1fe16ab-e430a32442acbf96ce037f359_900.jpg",
+            "detailKey": "expo/6a8a7e71-e5fc-41b3-a5d9-8dee7c3a9556-001-aynfhjpj5js1h4g06aei-vsuvqca-7de1fe16ab-e430a32442acbf96ce037f359_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 125808-2.jpg",
+            "type": "JPG",
+            "bytes": 10438850
+          }
+        ],
+        "keywords": [
+          "Jerónimos Monastery",
+          "Jeronimos Monastery",
+          "Lisbon",
+          "Portugal",
+          "Mughal?",
+          "historic architecture",
+          "monastery",
+          "Gothic architecture",
+          "Manueline architecture",
+          "facade",
+          "landmark",
+          "travel",
+          "blue sky",
+          "clouds",
+          "street scene"
+        ]
+      },
+      {
+        "id": "6b5ed992-e31c-4d0c-a3d1-fbe0dd0d136c-001-axycvzlmttxyz6dw2-hdizslvfg0-39f673ef39-ebd58a6d4e64cfee6b336f320",
+        "className": "p2",
+        "title": "Jerónimos Monastery Cloister, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18.2,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Jerónimos Monastery Cloister, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, Jerónimos Monastery, Mosteiro dos Jerónimos, cloister, architecture, Gothic, stone carving, arches, vaulted ceiling, courtyard, historic, tourists, interior, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 20:41:53Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 1341 00616.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3485 x 5227 / 18.2 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "6b5ed992-e31c-4d0c-a3d1-fbe0dd0d136c-001-axycvzlmttxyz6dw2-hdizslvfg0-39f673ef39-ebd58a6d4e64cfee6b336f320_1800.jpg / 1200 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/6b5ed992-e31c-4d0c-a3d1-fbe0dd0d136c-001-axycvzlmttxyz6dw2-hdizslvfg0-39f673ef39-ebd58a6d4e64cfee6b336f320_900.jpg",
+            "detailKey": "expo/6b5ed992-e31c-4d0c-a3d1-fbe0dd0d136c-001-axycvzlmttxyz6dw2-hdizslvfg0-39f673ef39-ebd58a6d4e64cfee6b336f320_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 1341 00616.jpg",
+            "type": "JPG",
+            "bytes": 7211925
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "Jerónimos Monastery",
+          "Mosteiro dos Jerónimos",
+          "cloister",
+          "architecture",
+          "Gothic",
+          "stone carving",
+          "arches",
+          "vaulted ceiling",
+          "courtyard",
+          "historic",
+          "tourists",
+          "interior",
+          "travel"
+        ]
+      },
+      {
+        "id": "ygzxu2nryqemldff-j4e0-a70f4546fa-e6536066c282934828de32acf",
+        "className": "p3",
+        "title": "Ornate Chapel Altar in Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 10.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Chapel Altar in Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, church interior, altar, chapel, ornate, gilded, religious art, statue, Catholic, sanctuary, architecture, historic, baroque, interior"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 12:18:52Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 1318 00600.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 2014 x 5336 / 10.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "ygzxu2nryqemldff-j4e0-a70f4546fa-e6536066c282934828de32acf_1800.jpg / 679 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/ygzxu2nryqemldff-j4e0-a70f4546fa-e6536066c282934828de32acf_900.jpg",
+            "detailKey": "expo/ygzxu2nryqemldff-j4e0-a70f4546fa-e6536066c282934828de32acf_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 1318 00600.jpg",
+            "type": "JPG",
+            "bytes": 9011257
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "church interior",
+          "altar",
+          "chapel",
+          "ornate",
+          "gilded",
+          "religious art",
+          "statue",
+          "Catholic",
+          "sanctuary",
+          "architecture",
+          "historic",
+          "baroque",
+          "interior"
+        ]
+      },
+      {
+        "id": "6xz77g8smn-13b01ce93e-e699ad814fc5e569ac90004d1",
+        "className": "p4",
+        "title": "Stained Glass Window in Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18.2,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Stained Glass Window in Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, stained glass, church window, cathedral interior, religious art, Gothic architecture, stone walls, interior detail, sunlight"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 20:48:52Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 134852.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3275 x 5567 / 18.2 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "6xz77g8smn-13b01ce93e-e699ad814fc5e569ac90004d1_1800.jpg / 1059 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/6xz77g8smn-13b01ce93e-e699ad814fc5e569ac90004d1_900.jpg",
+            "detailKey": "expo/6xz77g8smn-13b01ce93e-e699ad814fc5e569ac90004d1_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 134852.jpg",
+            "type": "JPG",
+            "bytes": 12132555
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "stained glass",
+          "church window",
+          "cathedral interior",
+          "religious art",
+          "Gothic architecture",
+          "stone walls",
+          "interior detail",
+          "sunlight"
+        ]
+      },
+      {
+        "id": "7178db13-f463-49b5-b89d-51c582529301-001-az2u1k1c64zftmi5ktcrlkhf1r4w-5b1f7aae85-e380a940283de6f82d112fdff",
+        "className": "p5",
+        "title": "Ornate Fountain Room, Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Fountain Room, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, interior, ornate, fountain, historic, stone, marble, decorative, museum, palace, courtyard, architecture, antique, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 23:51:40Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 165140.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "7178db13-f463-49b5-b89d-51c582529301-001-az2u1k1c64zftmi5ktcrlkhf1r4w-5b1f7aae85-e380a940283de6f82d112fdff_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/7178db13-f463-49b5-b89d-51c582529301-001-az2u1k1c64zftmi5ktcrlkhf1r4w-5b1f7aae85-e380a940283de6f82d112fdff_900.jpg",
+            "detailKey": "expo/7178db13-f463-49b5-b89d-51c582529301-001-az2u1k1c64zftmi5ktcrlkhf1r4w-5b1f7aae85-e380a940283de6f82d112fdff_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 165140.jpg",
+            "type": "JPG",
+            "bytes": 18162330
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "interior",
+          "ornate",
+          "fountain",
+          "historic",
+          "stone",
+          "marble",
+          "decorative",
+          "museum",
+          "palace",
+          "courtyard",
+          "architecture",
+          "antique",
+          "travel"
+        ]
+      },
+      {
+        "id": "7363bcb1-d804-4a1e-9048-2e38158fe193-001-awlodzs3ol0p9nira4wpvh2jz3en-6ca0e8d6a8-e9b7a97abb539374a77da33da",
+        "className": "p1",
+        "title": "Royal Interior at the National Palace, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Royal Interior at the National Palace, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, National Palace, royal interior, historic room, ornate ceiling, carriage, red carpet, museum, architecture, baroque, palace, interior"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 23:57:05Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 165705.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "7363bcb1-d804-4a1e-9048-2e38158fe193-001-awlodzs3ol0p9nira4wpvh2jz3en-6ca0e8d6a8-e9b7a97abb539374a77da33da_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/7363bcb1-d804-4a1e-9048-2e38158fe193-001-awlodzs3ol0p9nira4wpvh2jz3en-6ca0e8d6a8-e9b7a97abb539374a77da33da_900.jpg",
+            "detailKey": "expo/7363bcb1-d804-4a1e-9048-2e38158fe193-001-awlodzs3ol0p9nira4wpvh2jz3en-6ca0e8d6a8-e9b7a97abb539374a77da33da_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 165705.jpg",
+            "type": "JPG",
+            "bytes": 10722363
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "National Palace",
+          "royal interior",
+          "historic room",
+          "ornate ceiling",
+          "carriage",
+          "red carpet",
+          "museum",
+          "architecture",
+          "baroque",
+          "palace",
+          "interior"
+        ]
+      },
+      {
+        "id": "73bbf55f-d5da-40fd-a348-15c738a1e6d7-001-avds5xkp0qtjdnje1kualexblq14-cbea25d09a-eb1f2c054892f0d913613819f",
+        "className": "p2",
+        "title": "Cascais Harbor, Lisbon, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Harbor, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, harbor, marina, coastline, boats, pier, sea wall, clear water, Mediterranean, seascape"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 21:38:03Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 143803-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "73bbf55f-d5da-40fd-a348-15c738a1e6d7-001-avds5xkp0qtjdnje1kualexblq14-cbea25d09a-eb1f2c054892f0d913613819f_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/73bbf55f-d5da-40fd-a348-15c738a1e6d7-001-avds5xkp0qtjdnje1kualexblq14-cbea25d09a-eb1f2c054892f0d913613819f_900.jpg",
+            "detailKey": "expo/73bbf55f-d5da-40fd-a348-15c738a1e6d7-001-avds5xkp0qtjdnje1kualexblq14-cbea25d09a-eb1f2c054892f0d913613819f_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 143803-2.jpg",
+            "type": "JPG",
+            "bytes": 14196834
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "harbor",
+          "marina",
+          "coastline",
+          "boats",
+          "pier",
+          "sea wall",
+          "clear water",
+          "Mediterranean",
+          "seascape"
+        ]
+      },
+      {
+        "id": "3ct8wibz8vdwz-rzyw-905f5ac52e-e82826ae7d5b5e0bb5762ec93",
+        "className": "p3",
+        "title": "Ornate Salon in Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 33.1,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Salon in Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, interior, salon, chandelier, ornate, palace, museum, historic, paintings, gilded frames, antique furniture, piano, harp, luxury"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 15:46:32Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 1646 00647.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 7866 x 4209 / 33.1 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "3ct8wibz8vdwz-rzyw-905f5ac52e-e82826ae7d5b5e0bb5762ec93_1800.jpg / 1800 x 963 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/3ct8wibz8vdwz-rzyw-905f5ac52e-e82826ae7d5b5e0bb5762ec93_900.jpg",
+            "detailKey": "expo/3ct8wibz8vdwz-rzyw-905f5ac52e-e82826ae7d5b5e0bb5762ec93_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 1646 00647.jpg",
+            "type": "JPG",
+            "bytes": 24465224
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "interior",
+          "salon",
+          "chandelier",
+          "ornate",
+          "palace",
+          "museum",
+          "historic",
+          "paintings",
+          "gilded frames",
+          "antique furniture",
+          "piano",
+          "harp",
+          "luxury"
+        ]
+      },
+      {
+        "id": "depku3za-a86c9de2c4-e3185f810f7f426823f3cc2cd",
+        "className": "p4",
+        "title": "Porto, Northern Portugal Landscape with Patchwork Fields",
+        "caption": "Portugal / Porto, Northern Portugal, Portugal / 2018-05-16",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Porto, Northern Portugal Landscape with Patchwork Fields"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Northern Portugal, Portugal, landscape, countryside, farmland, fields, green fields, patchwork fields, hills, mountains, valley, rural, cloudy sky, scenic"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:16 11:00:22Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 1200 00455.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Porto, Northern Portugal, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "depku3za-a86c9de2c4-e3185f810f7f426823f3cc2cd_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/depku3za-a86c9de2c4-e3185f810f7f426823f3cc2cd_900.jpg",
+            "detailKey": "expo/depku3za-a86c9de2c4-e3185f810f7f426823f3cc2cd_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 1200 00455.jpg",
+            "type": "JPG",
+            "bytes": 13263867
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Northern Portugal",
+          "Portugal",
+          "landscape",
+          "countryside",
+          "farmland",
+          "fields",
+          "green fields",
+          "patchwork fields",
+          "hills",
+          "mountains",
+          "valley",
+          "rural",
+          "cloudy sky",
+          "scenic"
+        ]
+      },
+      {
+        "id": "7ead367e-5f85-416b-9c2a-60f949fef846-001-atbakonkzvapqscjp3-di7vculx-7c133f4822-e988d0920b0d71a13e37fc07c",
+        "className": "p5",
+        "title": "Seafront View in Cascais, Lisbon, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 59.5,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Seafront View in Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, seafront, coastline, harbor, bay, marina, waterfront, rocky shore, Mediterranean, blue sky, panorama, boats, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 17:57:35Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 185721-Pano.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 12238 x 4858 / 59.5 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "7ead367e-5f85-416b-9c2a-60f949fef846-001-atbakonkzvapqscjp3-di7vculx-7c133f4822-e988d0920b0d71a13e37fc07c_1800.jpg / 1800 x 715 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/7ead367e-5f85-416b-9c2a-60f949fef846-001-atbakonkzvapqscjp3-di7vculx-7c133f4822-e988d0920b0d71a13e37fc07c_900.jpg",
+            "detailKey": "expo/7ead367e-5f85-416b-9c2a-60f949fef846-001-atbakonkzvapqscjp3-di7vculx-7c133f4822-e988d0920b0d71a13e37fc07c_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 185721-Pano.jpg",
+            "type": "JPG",
+            "bytes": 31819825
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "seafront",
+          "coastline",
+          "harbor",
+          "bay",
+          "marina",
+          "waterfront",
+          "rocky shore",
+          "Mediterranean",
+          "blue sky",
+          "panorama",
+          "boats",
+          "travel"
+        ]
+      },
+      {
+        "id": "7ed37b10-a229-4fe8-b800-3393bee3c6bb-001-abgmyqotsepcyjw2giynxdxekckz-da4583b93d-eaae627aebb9d6265bffc9a5e",
+        "className": "p1",
+        "title": "Pena Palace Rising Above the Trees, Sintra, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Pena Palace Rising Above the Trees, Sintra, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Sintra, Lisbon, Portugal, Pena Palace, castle, palace, turrets, trees, forest, park, red facade, blue sky, landscape, architecture, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 21:47:36Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 144736-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "7ed37b10-a229-4fe8-b800-3393bee3c6bb-001-abgmyqotsepcyjw2giynxdxekckz-da4583b93d-eaae627aebb9d6265bffc9a5e_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/7ed37b10-a229-4fe8-b800-3393bee3c6bb-001-abgmyqotsepcyjw2giynxdxekckz-da4583b93d-eaae627aebb9d6265bffc9a5e_900.jpg",
+            "detailKey": "expo/7ed37b10-a229-4fe8-b800-3393bee3c6bb-001-abgmyqotsepcyjw2giynxdxekckz-da4583b93d-eaae627aebb9d6265bffc9a5e_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 144736-2.jpg",
+            "type": "JPG",
+            "bytes": 19672825
+          }
+        ],
+        "keywords": [
+          "Sintra",
+          "Lisbon",
+          "Portugal",
+          "Pena Palace",
+          "castle",
+          "palace",
+          "turrets",
+          "trees",
+          "forest",
+          "park",
+          "red facade",
+          "blue sky",
+          "landscape",
+          "architecture",
+          "travel"
+        ]
+      },
+      {
+        "id": "0yodbivrb8taimmpqjff5-c37b31500b-e298b0f4a9e291a1ac467486a",
+        "className": "p2",
+        "title": "Porto, Portugal Stone Church with Bell Tower",
+        "caption": "Portugal / Porto, Northern Portugal, Portugal / 2018-05-16",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 10.9,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Porto, Portugal Stone Church with Bell Tower"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Portugal, Northern Portugal, church, stone church, bell tower, clock tower, historic building, religious architecture, red tile roof, rural landscape, countryside, landmark, stone facade"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:16 19:21:05Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 122105.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3909 x 2800 / 10.9 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Porto, Northern Portugal, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "0yodbivrb8taimmpqjff5-c37b31500b-e298b0f4a9e291a1ac467486a_1800.jpg / 1800 x 1289 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/0yodbivrb8taimmpqjff5-c37b31500b-e298b0f4a9e291a1ac467486a_900.jpg",
+            "detailKey": "expo/0yodbivrb8taimmpqjff5-c37b31500b-e298b0f4a9e291a1ac467486a_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 122105.jpg",
+            "type": "JPG",
+            "bytes": 6539611
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Portugal",
+          "Northern Portugal",
+          "church",
+          "stone church",
+          "bell tower",
+          "clock tower",
+          "historic building",
+          "religious architecture",
+          "red tile roof",
+          "rural landscape",
+          "countryside",
+          "landmark",
+          "stone facade"
+        ]
+      },
+      {
+        "id": "841d4610-c4c6-4495-aedc-f58276215a57-001-aya9embm94hhejhdjglcmugghvmh-4e804abbba-e735c4e54db21aa85384f5b4f",
+        "className": "p3",
+        "title": "Ornate Chapel Interior, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18.5,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Chapel Interior, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, chapel interior, gilded altar, baroque, ornate ceiling, religious art, church interior, gold leaf, sacred architecture"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 20:29:17Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 132917-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 4203 x 4411 / 18.5 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "841d4610-c4c6-4495-aedc-f58276215a57-001-aya9embm94hhejhdjglcmugghvmh-4e804abbba-e735c4e54db21aa85384f5b4f_1800.jpg / 1715 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/841d4610-c4c6-4495-aedc-f58276215a57-001-aya9embm94hhejhdjglcmugghvmh-4e804abbba-e735c4e54db21aa85384f5b4f_900.jpg",
+            "detailKey": "expo/841d4610-c4c6-4495-aedc-f58276215a57-001-aya9embm94hhejhdjglcmugghvmh-4e804abbba-e735c4e54db21aa85384f5b4f_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 132917-2.jpg",
+            "type": "JPG",
+            "bytes": 17866553
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "chapel interior",
+          "gilded altar",
+          "baroque",
+          "ornate ceiling",
+          "religious art",
+          "church interior",
+          "gold leaf",
+          "sacred architecture"
+        ]
+      },
+      {
+        "id": "qh6ujegkmjv0n-23cca45532-e07b099e8ae4201419730107d",
+        "className": "p4",
+        "title": "Pena Palace, Sintra, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Pena Palace, Sintra, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Pena Palace, Palace of Pena, Sintra, Portugal, Lisbon, castle, palace, architecture, tower, colorful, historic, tourism, travel, landmark, blue sky"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 14:05:42Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 150542.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "qh6ujegkmjv0n-23cca45532-e07b099e8ae4201419730107d_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/qh6ujegkmjv0n-23cca45532-e07b099e8ae4201419730107d_900.jpg",
+            "detailKey": "expo/qh6ujegkmjv0n-23cca45532-e07b099e8ae4201419730107d_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 150542.jpg",
+            "type": "JPG",
+            "bytes": 11758035
+          }
+        ],
+        "keywords": [
+          "Pena Palace",
+          "Palace of Pena",
+          "Sintra",
+          "Portugal",
+          "Lisbon",
+          "castle",
+          "palace",
+          "architecture",
+          "tower",
+          "colorful",
+          "historic",
+          "tourism",
+          "travel",
+          "landmark",
+          "blue sky"
+        ]
+      },
+      {
+        "id": "8544336b-5500-409d-8e47-c51ec329b661-001-assqne21kdp0z23vbpdr1kbxdakz-8d0ef78e56-ec064cb68c0a8506ebcea2d17",
+        "className": "p5",
+        "title": "Cascais Seafront at Dusk",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 16,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Seafront at Dusk"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, seafront, harbor, beach, shoreline, coastal town, dusk, evening light, waterfront, pier, skyline, palm trees, cityscape"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 20:32:46Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 213246.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 2878 / 16 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "8544336b-5500-409d-8e47-c51ec329b661-001-assqne21kdp0z23vbpdr1kbxdakz-8d0ef78e56-ec064cb68c0a8506ebcea2d17_1800.jpg / 1800 x 930 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/8544336b-5500-409d-8e47-c51ec329b661-001-assqne21kdp0z23vbpdr1kbxdakz-8d0ef78e56-ec064cb68c0a8506ebcea2d17_900.jpg",
+            "detailKey": "expo/8544336b-5500-409d-8e47-c51ec329b661-001-assqne21kdp0z23vbpdr1kbxdakz-8d0ef78e56-ec064cb68c0a8506ebcea2d17_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 213246.jpg",
+            "type": "JPG",
+            "bytes": 8564374
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "seafront",
+          "harbor",
+          "beach",
+          "shoreline",
+          "coastal town",
+          "dusk",
+          "evening light",
+          "waterfront",
+          "pier",
+          "skyline",
+          "palm trees",
+          "cityscape"
+        ]
+      },
+      {
+        "id": "87d61ad1-4495-4ce9-8744-84ca47e210f3-001-adxu9wg8u1-ybhyq10j5scq0qe4p-43b0f94de4-e7eff9f8a4f76ddb7ba35530c",
+        "className": "p1",
+        "title": "Foxglove in Bloom, Sintra, Lisbon, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Foxglove in Bloom, Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "foxglove, digitalis, pink flowers, wildflower, flower spike, garden, bokeh, spring, Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 21:03:56Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 140356-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3712 x 5568 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "87d61ad1-4495-4ce9-8744-84ca47e210f3-001-adxu9wg8u1-ybhyq10j5scq0qe4p-43b0f94de4-e7eff9f8a4f76ddb7ba35530c_1800.jpg / 1200 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/87d61ad1-4495-4ce9-8744-84ca47e210f3-001-adxu9wg8u1-ybhyq10j5scq0qe4p-43b0f94de4-e7eff9f8a4f76ddb7ba35530c_900.jpg",
+            "detailKey": "expo/87d61ad1-4495-4ce9-8744-84ca47e210f3-001-adxu9wg8u1-ybhyq10j5scq0qe4p-43b0f94de4-e7eff9f8a4f76ddb7ba35530c_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 140356-2.jpg",
+            "type": "JPG",
+            "bytes": 11046282
+          }
+        ],
+        "keywords": [
+          "foxglove",
+          "digitalis",
+          "pink flowers",
+          "wildflower",
+          "flower spike",
+          "garden",
+          "bokeh",
+          "spring",
+          "Sintra",
+          "Lisbon",
+          "Portugal"
+        ]
+      },
+      {
+        "id": "894de8d2-54ef-4916-85af-941786b463dc-001-ay6hhes0nw073sbpbknuskm9wxwb-a42225b749-e6a470e2d29ed16834312bd77",
+        "className": "p3",
+        "title": "Cascais Harbor Beach and Marina, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 19.2,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Harbor Beach and Marina, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, harbor, beach, marina, bay, coastline, boats, sailboat, pier, seaside, sand, clear water, summer"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 13:37:39Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 1437 00478.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5957 x 3230 / 19.2 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "894de8d2-54ef-4916-85af-941786b463dc-001-ay6hhes0nw073sbpbknuskm9wxwb-a42225b749-e6a470e2d29ed16834312bd77_1800.jpg / 1800 x 976 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/894de8d2-54ef-4916-85af-941786b463dc-001-ay6hhes0nw073sbpbknuskm9wxwb-a42225b749-e6a470e2d29ed16834312bd77_900.jpg",
+            "detailKey": "expo/894de8d2-54ef-4916-85af-941786b463dc-001-ay6hhes0nw073sbpbknuskm9wxwb-a42225b749-e6a470e2d29ed16834312bd77_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 1437 00478.jpg",
+            "type": "JPG",
+            "bytes": 12177958
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "harbor",
+          "beach",
+          "marina",
+          "bay",
+          "coastline",
+          "boats",
+          "sailboat",
+          "pier",
+          "seaside",
+          "sand",
+          "clear water",
+          "summer"
+        ]
+      },
+      {
+        "id": "89c459e9-37f0-4ccf-88e9-1cc9d64d9451-001-aqk6xmzzbqkbjsqzjnpwfckkczsu-546dd1e616-e0ad833ee62983b5711d17909",
+        "className": "p4",
+        "title": "Royal Music Room, Lisbon",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Royal Music Room, Lisbon"
+          },
+          {
+            "label": "Keywords",
+            "value": "lisbon, portugal, interior, ornate, chandelier, piano, harp, palace, museum, royal, historic, salon, portrait, antique, decor"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 23:45:36Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 164536.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "89c459e9-37f0-4ccf-88e9-1cc9d64d9451-001-aqk6xmzzbqkbjsqzjnpwfckkczsu-546dd1e616-e0ad833ee62983b5711d17909_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/89c459e9-37f0-4ccf-88e9-1cc9d64d9451-001-aqk6xmzzbqkbjsqzjnpwfckkczsu-546dd1e616-e0ad833ee62983b5711d17909_900.jpg",
+            "detailKey": "expo/89c459e9-37f0-4ccf-88e9-1cc9d64d9451-001-aqk6xmzzbqkbjsqzjnpwfckkczsu-546dd1e616-e0ad833ee62983b5711d17909_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 164536.jpg",
+            "type": "JPG",
+            "bytes": 14947019
+          }
+        ],
+        "keywords": [
+          "lisbon",
+          "portugal",
+          "interior",
+          "ornate",
+          "chandelier",
+          "piano",
+          "harp",
+          "palace",
+          "museum",
+          "royal",
+          "historic",
+          "salon",
+          "portrait",
+          "antique",
+          "decor"
+        ]
+      },
+      {
+        "id": "8a959ab5-951a-4fc7-9aaf-9b53814a655f-001-aew-urfvsfljixfzgamajfh2kknp-223db257e7-efd9f0d7b964c39d6d4f83336",
+        "className": "p5",
+        "title": "Interior of Jerónimos Monastery, Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Interior of Jerónimos Monastery, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Jerónimos Monastery, Lisbon, Portugal, church interior, monastery interior, Gothic architecture, vaulted ceiling, stone columns, historic architecture, aisle, altar, religious building, cathedral, travel, interior"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 20:14:31Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 131431.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "8a959ab5-951a-4fc7-9aaf-9b53814a655f-001-aew-urfvsfljixfzgamajfh2kknp-223db257e7-efd9f0d7b964c39d6d4f83336_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/8a959ab5-951a-4fc7-9aaf-9b53814a655f-001-aew-urfvsfljixfzgamajfh2kknp-223db257e7-efd9f0d7b964c39d6d4f83336_900.jpg",
+            "detailKey": "expo/8a959ab5-951a-4fc7-9aaf-9b53814a655f-001-aew-urfvsfljixfzgamajfh2kknp-223db257e7-efd9f0d7b964c39d6d4f83336_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 131431.jpg",
+            "type": "JPG",
+            "bytes": 14373567
+          }
+        ],
+        "keywords": [
+          "Jerónimos Monastery",
+          "Lisbon",
+          "Portugal",
+          "church interior",
+          "monastery interior",
+          "Gothic architecture",
+          "vaulted ceiling",
+          "stone columns",
+          "historic architecture",
+          "aisle",
+          "altar",
+          "religious building",
+          "cathedral",
+          "travel",
+          "interior"
+        ]
+      },
+      {
+        "id": "8d7b41fd-fc70-4439-a9bc-1c6b92464fd2-001-adxlmu6auivoeceskhrvsmqwdvnm-606a0d35db-ee9282a39b46789daeec6d971",
+        "className": "p1",
+        "title": "Ornate Chapel Altar, Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 14.1,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Chapel Altar, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, church interior, chapel, altar, altar piece, ornate, baroque, golden detail, religious art, stone architecture, cathedral, historic, interior"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 12:19:50Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 1319 00602.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 2839 x 4962 / 14.1 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "8d7b41fd-fc70-4439-a9bc-1c6b92464fd2-001-adxlmu6auivoeceskhrvsmqwdvnm-606a0d35db-ee9282a39b46789daeec6d971_1800.jpg / 1030 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/8d7b41fd-fc70-4439-a9bc-1c6b92464fd2-001-adxlmu6auivoeceskhrvsmqwdvnm-606a0d35db-ee9282a39b46789daeec6d971_900.jpg",
+            "detailKey": "expo/8d7b41fd-fc70-4439-a9bc-1c6b92464fd2-001-adxlmu6auivoeceskhrvsmqwdvnm-606a0d35db-ee9282a39b46789daeec6d971_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 1319 00602.jpg",
+            "type": "JPG",
+            "bytes": 12039135
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "church interior",
+          "chapel",
+          "altar",
+          "altar piece",
+          "ornate",
+          "baroque",
+          "golden detail",
+          "religious art",
+          "stone architecture",
+          "cathedral",
+          "historic",
+          "interior"
+        ]
+      },
+      {
+        "id": "8de80440-b4e0-43c2-9914-191097011863-001-ayvxe81g0egnmwlnshixhivlg5ay-ce320ea7a4-e4de04bd5850083d22526f792",
+        "className": "p2",
+        "title": "Hillside Village near Porto, Portugal",
+        "caption": "Portugal / Porto, Northern Portugal, Portugal / 2018-05-16",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Hillside Village near Porto, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Northern Portugal, Portugal, hillside, village, countryside, rural landscape, stone church, stone buildings, red tile roofs, green hills, trees, spring, landscape"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:16 19:13:41Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 121341-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3353 / 18.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Porto, Northern Portugal, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "8de80440-b4e0-43c2-9914-191097011863-001-ayvxe81g0egnmwlnshixhivlg5ay-ce320ea7a4-e4de04bd5850083d22526f792_1800.jpg / 1800 x 1084 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/8de80440-b4e0-43c2-9914-191097011863-001-ayvxe81g0egnmwlnshixhivlg5ay-ce320ea7a4-e4de04bd5850083d22526f792_900.jpg",
+            "detailKey": "expo/8de80440-b4e0-43c2-9914-191097011863-001-ayvxe81g0egnmwlnshixhivlg5ay-ce320ea7a4-e4de04bd5850083d22526f792_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 121341-2.jpg",
+            "type": "JPG",
+            "bytes": 16796716
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Northern Portugal",
+          "Portugal",
+          "hillside",
+          "village",
+          "countryside",
+          "rural landscape",
+          "stone church",
+          "stone buildings",
+          "red tile roofs",
+          "green hills",
+          "trees",
+          "spring",
+          "landscape"
+        ]
+      },
+      {
+        "id": "te-9s55xojketdbh-aa21ec7e00-e34b232a4a27691dbb74da61a",
+        "className": "p3",
+        "title": "Cascais Waterfront Panorama, Lisbon, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 30,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Waterfront Panorama, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, waterfront, coastline, bay, harbor, beach, promenade, panorama, historic building, blue sky, summer, seaside"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 13:38:34Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 143812-Pano.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 11218 x 2670 / 30 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "te-9s55xojketdbh-aa21ec7e00-e34b232a4a27691dbb74da61a_1800.jpg / 1800 x 428 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/te-9s55xojketdbh-aa21ec7e00-e34b232a4a27691dbb74da61a_900.jpg",
+            "detailKey": "expo/te-9s55xojketdbh-aa21ec7e00-e34b232a4a27691dbb74da61a_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 143812-Pano.jpg",
+            "type": "JPG",
+            "bytes": 16844725
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "waterfront",
+          "coastline",
+          "bay",
+          "harbor",
+          "beach",
+          "promenade",
+          "panorama",
+          "historic building",
+          "blue sky",
+          "summer",
+          "seaside"
+        ]
+      },
+      {
+        "id": "9107ba83-3840-4ae3-a171-8f8698df0aa9-001-ay-hxel6unfrarypgnedqosd9syx-0fb011d8a1-ea050d494fed6ceca6e63ce88",
+        "className": "p4",
+        "title": "Lisbon, Portugal - Baroque Side Altar",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Lisbon, Portugal - Baroque Side Altar"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, church, chapel, altar, side altar, baroque, religious art, ornate, gilded, gold, statue, Catholic, interior, architecture"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 12:19:59Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 131959-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3712 x 5568 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "9107ba83-3840-4ae3-a171-8f8698df0aa9-001-ay-hxel6unfrarypgnedqosd9syx-0fb011d8a1-ea050d494fed6ceca6e63ce88_1800.jpg / 1200 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/9107ba83-3840-4ae3-a171-8f8698df0aa9-001-ay-hxel6unfrarypgnedqosd9syx-0fb011d8a1-ea050d494fed6ceca6e63ce88_900.jpg",
+            "detailKey": "expo/9107ba83-3840-4ae3-a171-8f8698df0aa9-001-ay-hxel6unfrarypgnedqosd9syx-0fb011d8a1-ea050d494fed6ceca6e63ce88_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 131959-2.jpg",
+            "type": "JPG",
+            "bytes": 14947661
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "church",
+          "chapel",
+          "altar",
+          "side altar",
+          "baroque",
+          "religious art",
+          "ornate",
+          "gilded",
+          "gold",
+          "statue",
+          "Catholic",
+          "interior",
+          "architecture"
+        ]
+      },
+      {
+        "id": "92cc10d8-3afc-4a42-b3a5-9d1b2ca6214b-001-ad3m9b-pp2naighcqmtehacg3d5o-a6f8a58ada-e377a3352f2562ffdcab6393f",
+        "className": "p5",
+        "title": "Stone Stairway in Sintra, Portugal",
+        "caption": "Portugal / Sintra, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Stone Stairway in Sintra, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Sintra, Lisbon, Portugal, stone stairs, castle walls, historic ruins, forest, trees, tourists, landscape, architecture, summer, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 20:59:16Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 135916-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Sintra, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "92cc10d8-3afc-4a42-b3a5-9d1b2ca6214b-001-ad3m9b-pp2naighcqmtehacg3d5o-a6f8a58ada-e377a3352f2562ffdcab6393f_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/92cc10d8-3afc-4a42-b3a5-9d1b2ca6214b-001-ad3m9b-pp2naighcqmtehacg3d5o-a6f8a58ada-e377a3352f2562ffdcab6393f_900.jpg",
+            "detailKey": "expo/92cc10d8-3afc-4a42-b3a5-9d1b2ca6214b-001-ad3m9b-pp2naighcqmtehacg3d5o-a6f8a58ada-e377a3352f2562ffdcab6393f_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 135916-2.jpg",
+            "type": "JPG",
+            "bytes": 15739668
+          }
+        ],
+        "keywords": [
+          "Sintra",
+          "Lisbon",
+          "Portugal",
+          "stone stairs",
+          "castle walls",
+          "historic ruins",
+          "forest",
+          "trees",
+          "tourists",
+          "landscape",
+          "architecture",
+          "summer",
+          "travel"
+        ]
+      },
+      {
+        "id": "w0mehaeysdc-131e202f20-e29f38e3e09031d748285f65d",
+        "className": "p1",
+        "title": "Seagull Over Cascais Harbor, Lisbon, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.3,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Seagull Over Cascais Harbor, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, harbor, seagull, coastline, sea, boats, marina, bay, beach, shoreline, rocky coast, Mediterranean, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 01:54:40Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 185440-3.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5512 x 3675 / 20.3 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "w0mehaeysdc-131e202f20-e29f38e3e09031d748285f65d_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/w0mehaeysdc-131e202f20-e29f38e3e09031d748285f65d_900.jpg",
+            "detailKey": "expo/w0mehaeysdc-131e202f20-e29f38e3e09031d748285f65d_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 185440-3.jpg",
+            "type": "JPG",
+            "bytes": 11176652
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "harbor",
+          "seagull",
+          "coastline",
+          "sea",
+          "boats",
+          "marina",
+          "bay",
+          "beach",
+          "shoreline",
+          "rocky coast",
+          "Mediterranean",
+          "travel"
+        ]
+      },
+      {
+        "id": "0mx6nbk-c474812571-edbc4cdbc6d92b0e83d5c5089",
+        "className": "p2",
+        "title": "Cascais Beachfront, Lisbon, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Cascais Beachfront, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, beach, coastline, harbor, boats, sailboats, sea, ocean, sand, shoreline, bay, summer, travel, Mediterranean, blue sky, coastal town, seaside, marina"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 13:37:01Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 143701-3.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "0mx6nbk-c474812571-edbc4cdbc6d92b0e83d5c5089_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/0mx6nbk-c474812571-edbc4cdbc6d92b0e83d5c5089_900.jpg",
+            "detailKey": "expo/0mx6nbk-c474812571-edbc4cdbc6d92b0e83d5c5089_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 143701-3.jpg",
+            "type": "JPG",
+            "bytes": 13169202
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "beach",
+          "coastline",
+          "harbor",
+          "boats",
+          "sailboats",
+          "sea",
+          "ocean",
+          "sand",
+          "shoreline",
+          "bay",
+          "summer",
+          "travel",
+          "Mediterranean",
+          "blue sky",
+          "coastal town",
+          "seaside",
+          "marina"
+        ]
+      },
+      {
+        "id": "bzky64rfenetvxkype-3139f7646c-e5188848afe40c181f5ccfd5d",
+        "className": "p3",
+        "title": "Porto, Portugal Countryside Fields and Hills",
+        "caption": "Portugal / Porto, Northern Portugal, Portugal / 2018-05-16",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Porto, Portugal Countryside Fields and Hills"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Northern Portugal, Portugal, countryside, fields, farmland, hills, mountains, green landscape, overcast sky, rural road, patchwork fields, agriculture, valley, landscape photography"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:16 18:59:41Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 115941.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Porto, Northern Portugal, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "bzky64rfenetvxkype-3139f7646c-e5188848afe40c181f5ccfd5d_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/bzky64rfenetvxkype-3139f7646c-e5188848afe40c181f5ccfd5d_900.jpg",
+            "detailKey": "expo/bzky64rfenetvxkype-3139f7646c-e5188848afe40c181f5ccfd5d_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 115941.jpg",
+            "type": "JPG",
+            "bytes": 13307095
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Northern Portugal",
+          "Portugal",
+          "countryside",
+          "fields",
+          "farmland",
+          "hills",
+          "mountains",
+          "green landscape",
+          "overcast sky",
+          "rural road",
+          "patchwork fields",
+          "agriculture",
+          "valley",
+          "landscape photography"
+        ]
+      },
+      {
+        "id": "980500bb-94de-44b0-9523-1654ee81b504-001-arvzqgorsuij6puerfbiek7f5pdi-45ae4e4bb1-eee53955cbfe3d2714390474b",
+        "className": "p4",
+        "title": "Lisbon, Portugal hillside village and fields",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-17",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 18,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Lisbon, Portugal hillside village and fields"
+          },
+          {
+            "label": "Keywords",
+            "value": "Lisbon, Portugal, hillside, village, houses, rooftops, countryside, fields, trees, blue sky, landscape, spring, rural"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:17 10:57:37Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180517 115737-2.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5567 x 3238 / 18 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "980500bb-94de-44b0-9523-1654ee81b504-001-arvzqgorsuij6puerfbiek7f5pdi-45ae4e4bb1-eee53955cbfe3d2714390474b_1800.jpg / 1800 x 1047 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/980500bb-94de-44b0-9523-1654ee81b504-001-arvzqgorsuij6puerfbiek7f5pdi-45ae4e4bb1-eee53955cbfe3d2714390474b_900.jpg",
+            "detailKey": "expo/980500bb-94de-44b0-9523-1654ee81b504-001-arvzqgorsuij6puerfbiek7f5pdi-45ae4e4bb1-eee53955cbfe3d2714390474b_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180517 115737-2.jpg",
+            "type": "JPG",
+            "bytes": 12535275
+          }
+        ],
+        "keywords": [
+          "Lisbon",
+          "Portugal",
+          "hillside",
+          "village",
+          "houses",
+          "rooftops",
+          "countryside",
+          "fields",
+          "trees",
+          "blue sky",
+          "landscape",
+          "spring",
+          "rural"
+        ]
+      },
+      {
+        "id": "9dbe9c26-c097-4247-845f-0ce33bc99646-001-ac8tdp9cgrexvkaa9uewrrntjjgy-fca08c910e-e374462bb7d07ffaf2ceabbe5",
+        "className": "p5",
+        "title": "Pergola House, Cascais, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-18",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 20.7,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Pergola House, Cascais, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, Pergola House, house, villa, hotel, garden, hedge, gate, architecture, facade, travel, tropical plants, ornate details"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:18 18:08:37Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180518 190837-3.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3712 / 20.7 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "9dbe9c26-c097-4247-845f-0ce33bc99646-001-ac8tdp9cgrexvkaa9uewrrntjjgy-fca08c910e-e374462bb7d07ffaf2ceabbe5_1800.jpg / 1800 x 1200 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/9dbe9c26-c097-4247-845f-0ce33bc99646-001-ac8tdp9cgrexvkaa9uewrrntjjgy-fca08c910e-e374462bb7d07ffaf2ceabbe5_900.jpg",
+            "detailKey": "expo/9dbe9c26-c097-4247-845f-0ce33bc99646-001-ac8tdp9cgrexvkaa9uewrrntjjgy-fca08c910e-e374462bb7d07ffaf2ceabbe5_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180518 190837-3.jpg",
+            "type": "JPG",
+            "bytes": 14230184
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "Pergola House",
+          "house",
+          "villa",
+          "hotel",
+          "garden",
+          "hedge",
+          "gate",
+          "architecture",
+          "facade",
+          "travel",
+          "tropical plants",
+          "ornate details"
+        ]
+      },
+      {
+        "id": "rvsrdhjihr-1e402957a7-eb563713834c84d2c2b47d5f0",
+        "className": "p1",
+        "title": "Historic Stone Building in Cascais, Portugal",
+        "caption": "Portugal / Cascais, Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 12.2,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Historic Stone Building in Cascais, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Cascais, Lisbon, Portugal, historic building, stone facade, architecture, manor house, mansard roof, sunlight, blue sky, street scene, travel"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 18:26:25Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 1926 00683.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 3024 x 4032 / 12.2 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Cascais, Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "rvsrdhjihr-1e402957a7-eb563713834c84d2c2b47d5f0_1800.jpg / 1350 x 1800 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/rvsrdhjihr-1e402957a7-eb563713834c84d2c2b47d5f0_900.jpg",
+            "detailKey": "expo/rvsrdhjihr-1e402957a7-eb563713834c84d2c2b47d5f0_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 1926 00683.jpg",
+            "type": "JPG",
+            "bytes": 2426438
+          }
+        ],
+        "keywords": [
+          "Cascais",
+          "Lisbon",
+          "Portugal",
+          "historic building",
+          "stone facade",
+          "architecture",
+          "manor house",
+          "mansard roof",
+          "sunlight",
+          "blue sky",
+          "street scene",
+          "travel"
+        ]
+      },
+      {
+        "id": "9f5490fd-8b6e-4639-a5ce-1a1d00f444b4-001-avtoufn3p5pwcixkfyn82sih3nb3-88065b1210-e08f15c31af2a4f5106a5ee82",
+        "className": "p2",
+        "title": "Fields and Trees near Porto, Portugal",
+        "caption": "Portugal / Porto, Northern Portugal, Portugal / 2018-05-16",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 16.8,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Fields and Trees near Porto, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "Porto, Northern Portugal, Portugal, countryside, fields, green landscape, trees, farmland, rural, rolling hills, landscape, spring"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:16 11:04:00Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180516 1204 00458.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5568 x 3016 / 16.8 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Porto, Northern Portugal, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "9f5490fd-8b6e-4639-a5ce-1a1d00f444b4-001-avtoufn3p5pwcixkfyn82sih3nb3-88065b1210-e08f15c31af2a4f5106a5ee82_1800.jpg / 1800 x 975 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/9f5490fd-8b6e-4639-a5ce-1a1d00f444b4-001-avtoufn3p5pwcixkfyn82sih3nb3-88065b1210-e08f15c31af2a4f5106a5ee82_900.jpg",
+            "detailKey": "expo/9f5490fd-8b6e-4639-a5ce-1a1d00f444b4-001-avtoufn3p5pwcixkfyn82sih3nb3-88065b1210-e08f15c31af2a4f5106a5ee82_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180516 1204 00458.jpg",
+            "type": "JPG",
+            "bytes": 15979316
+          }
+        ],
+        "keywords": [
+          "Porto",
+          "Northern Portugal",
+          "Portugal",
+          "countryside",
+          "fields",
+          "green landscape",
+          "trees",
+          "farmland",
+          "rural",
+          "rolling hills",
+          "landscape",
+          "spring"
+        ]
+      },
+      {
+        "id": "9f73cdef-8abe-40d0-b8cc-776021afdcfa-001-aenp5z8vc-l6qhbhvxcco2fuywex-78975c367d-e78804cf579f0b930b113fc82",
+        "className": "p3",
+        "title": "Ornate Red Salon, Lisbon, Portugal",
+        "caption": "Portugal / Lisbon, Portugal / 2018-05-19",
+        "captionColor": "",
+        "full": "JPG master",
+        "megapixels": 17.4,
+        "sourceOrigin": "camera",
+        "gallerySrc": "",
+        "imageSrc": "",
+        "metadata": [
+          {
+            "label": "Metadata title",
+            "value": "Ornate Red Salon, Lisbon, Portugal"
+          },
+          {
+            "label": "Keywords",
+            "value": "interior, salon, ornate, baroque, chandelier, portrait, red walls, gold accents, antique furniture, curtains, museum room, decorative ceiling, Portugal, Lisbon"
+          },
+          {
+            "label": "Captured",
+            "value": "2018:05:19 16:09:18Z"
+          },
+          {
+            "label": "Original file",
+            "value": "20180519 170918.jpg"
+          },
+          {
+            "label": "Original size",
+            "value": "JPEG / 5567 x 3119 / 17.4 MP"
+          },
+          {
+            "label": "Location",
+            "value": "Lisbon, Portugal"
+          },
+          {
+            "label": "Preview file",
+            "value": "9f73cdef-8abe-40d0-b8cc-776021afdcfa-001-aenp5z8vc-l6qhbhvxcco2fuywex-78975c367d-e78804cf579f0b930b113fc82_1800.jpg / 1800 x 1008 / JPEG"
+          }
+        ],
+        "media": {
+          "type": "photo",
+          "sourcePolicy": "developed-master",
+          "publicPreview": {
+            "allowed": true,
+            "galleryKey": "expo/9f73cdef-8abe-40d0-b8cc-776021afdcfa-001-aenp5z8vc-l6qhbhvxcco2fuywex-78975c367d-e78804cf579f0b930b113fc82_900.jpg",
+            "detailKey": "expo/9f73cdef-8abe-40d0-b8cc-776021afdcfa-001-aenp5z8vc-l6qhbhvxcco2fuywex-78975c367d-e78804cf579f0b930b113fc82_1800.jpg"
+          }
+        },
+        "sourceFiles": [
+          {
+            "path": "Apple Photos Sidecar Uploads/20180519 170918.jpg",
+            "type": "JPG",
+            "bytes": 14939730
+          }
+        ],
+        "keywords": [
+          "interior",
+          "salon",
+          "ornate",
+          "baroque",
+          "chandelier",
+          "portrait",
+          "red walls",
+          "gold accents",
+          "antique furniture",
+          "curtains",
+          "museum room",
+          "decorative ceiling",
+          "Portugal",
+          "Lisbon"
         ]
       }
     ]

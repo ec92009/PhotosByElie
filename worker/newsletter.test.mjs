@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createD1NewsletterStore, handleNewsletterRequest } from "./newsletter.mjs";
+import { createD1NewsletterStore, handleNewsletterRequest, renderUnsubscribePage } from "./newsletter.mjs";
 import { createOwnerConnectorAuth } from "./owner-connector-auth.mjs";
 import deployedWorker from "./deployed-worker.mjs";
 
@@ -304,6 +304,62 @@ test("one-click unsubscribe and owner-authenticated subscriber listing work end-
     { store },
   );
   assert.equal(badUnsub.status, 404);
+  const badUnsubHtml = await badUnsub.text();
+  assert.match(badUnsubHtml, /orders@photos-by-elie\.com/);
+  assert.doesNotMatch(badUnsubHtml, /ec92009@gmail\.com/i);
+});
+
+test("unsubscribe-not-found HTML pages in EN, FR, and ES reference orders@photos-by-elie.com", async () => {
+  const db = createMemoryNewsletterDb();
+  const store = createD1NewsletterStore({ database: db });
+  const expectedByLang = [
+    {
+      lang: "en",
+      url: "https://auth.photos-by-elie.com/newsletter/unsubscribe?token=deadbeef",
+      headers: {},
+      titlePattern: /Unsubscribe link not found/,
+    },
+    {
+      lang: "fr",
+      url: "https://auth.photos-by-elie.com/newsletter/unsubscribe?token=deadbeef&lang=fr",
+      headers: {},
+      titlePattern: /Lien de désinscription introuvable/,
+    },
+    {
+      lang: "fr",
+      url: "https://auth.photos-by-elie.com/newsletter/unsubscribe?token=deadbeef",
+      headers: { "accept-language": "fr-FR,fr;q=0.9,en;q=0.8" },
+      titlePattern: /Lien de désinscription introuvable/,
+    },
+    {
+      lang: "es",
+      url: "https://auth.photos-by-elie.com/newsletter/unsubscribe?token=deadbeef&lang=es",
+      headers: {},
+      titlePattern: /Enlace de baja no encontrado/,
+    },
+    {
+      lang: "es",
+      url: "https://auth.photos-by-elie.com/newsletter/unsubscribe?token=deadbeef",
+      headers: { "accept-language": "es-ES,es;q=0.9,en;q=0.8" },
+      titlePattern: /Enlace de baja no encontrado/,
+    },
+  ];
+
+  for (const { lang, url, headers, titlePattern } of expectedByLang) {
+    const response = await handleNewsletterRequest(new Request(url, { headers }), { store });
+    assert.equal(response.status, 404);
+    const html = await response.text();
+    assert.match(html, new RegExp(`<html lang="${lang}">`));
+    assert.match(html, titlePattern);
+    assert.match(html, /orders@photos-by-elie\.com/);
+    assert.doesNotMatch(html, /ec92009@gmail\.com/i);
+
+    const directHtml = renderUnsubscribePage({ language: lang, found: false });
+    assert.match(directHtml, new RegExp(`<html lang="${lang}">`));
+    assert.match(directHtml, titlePattern);
+    assert.match(directHtml, /orders@photos-by-elie\.com/);
+    assert.doesNotMatch(directHtml, /ec92009@gmail\.com/i);
+  }
 });
 
 test("deployed worker dispatches /newsletter/* cleanly without checkout bindings", async () => {

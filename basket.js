@@ -126,7 +126,7 @@ const accountCheckoutWorkerBaseUrl = () => {
   );
   return configured || workerBaseUrl();
 };
-const checkoutRequestBaseUrl = (path) => path === "/checkout/account"
+const checkoutRequestBaseUrl = (path) => (path === "/checkout/account" || path === "/purchases/recent")
   ? accountCheckoutWorkerBaseUrl()
   : workerBaseUrl();
 
@@ -525,7 +525,7 @@ const coveredRecentPurchaseRows = (items) => items.flatMap((item) =>
 );
 
 const recentPurchaseSelectionKey = (email, items) =>
-  `${String(email || "").trim().toLowerCase()}::${JSON.stringify(items)}`;
+  `${signedInAccountEmail()}::${String(email || "").trim().toLowerCase()}::${JSON.stringify(items)}`;
 
 const setRecentPurchaseRows = (rows = [], meta = {}) => {
   recentPurchaseByKey = new Map(rows.map((row) => [purchaseLookupKey(row.photoId, row.productId), row]));
@@ -557,8 +557,9 @@ const checkRecentPurchases = async ({ force = false, rerender = true } = {}) => 
   const controller = new AbortController();
   recentPurchaseAbort = controller;
   try {
-    const response = await fetch(`${workerBaseUrl()}/purchases/recent`, {
+    const response = await fetch(`${checkoutRequestBaseUrl("/purchases/recent")}/purchases/recent`, {
       method: "POST",
+      credentials: "include",
       signal: controller.signal,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email, items }),

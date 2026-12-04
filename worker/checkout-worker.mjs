@@ -11,6 +11,7 @@ import { createPaidOrderFulfillment } from "./paid-order-fulfillment.mjs";
 import { createPaidOrderRefund } from "./paid-order-refund.mjs";
 import { refundProtectedOrderStore } from "./refund-protected-order-store.mjs";
 import { readReconciliationRequest } from "./lifecycle-reconciliation-request.mjs";
+import { clientIpFor, createRequestRateLimiter } from "./request-rate-limiter.mjs";
 
 const ORDER_CURRENCY = "usd";
 const MINIMUM_CHARGE_AMOUNT = 50;
@@ -1424,9 +1425,26 @@ const appendDownloadEvent = (order, record, downloadedAt) => {
   return next;
 };
 
+const boundedConcurrent = async (items, concurrency, mapper) => {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return [];
+  const width = Math.max(1, Math.min(list.length, Math.floor(Number(concurrency) || 16)));
+  const results = new Array(list.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: width }, async () => {
+    while (cursor < list.length) {
+      const index = cursor++;
+      results[index] = await mapper(list[index], index);
+    }
+  }));
+  return results;
+};
+
 export const createPhotosByElieWorker = ({
   catalog,
   store = createMemoryStore(),
+  orderEmailIndex = null,
+  rateLimiter = createRequestRateLimiter(),
   stripe = createMockStripeClient(),
   delivery,
   now = defaultNow,
@@ -1460,7 +1478,24 @@ export const createPhotosByElieWorker = ({
   analytics = null,
 } = {}) => {
   if (!catalog) throw new Error("createPhotosByElieWorker requires a catalog index.");
-  store = refundProtectedOrderStore(store, lifecycleDenyStore, { allowUnsettledMock });
+  const protectedStore = refundProtectedOrderStore(store, lifecycleDenyStore, { allowUnsettledMock });
+  const persistOrder = async (order) => {
+    const saved = await protectedStore.putOrder(order);
+    await orderEmailIndex?.recordOrder?.(saved || order);
+    return saved;
+  };
+  const mutateOrder = typeof protectedStore.updateOrder === "function"
+    ? async (orderId, updater) => {
+      const saved = await protectedStore.updateOrder(orderId, updater);
+      if (saved) await orderEmailIndex?.recordOrder?.(saved);
+      return saved;
+    }
+    : undefined;
+  store = {
+    ...protectedStore,
+    putOrder: persistOrder,
+    ...(mutateOrder ? { updateOrder: mutateOrder } : {}),
+  };
   const deliveryClient = delivery || defaultDelivery({ now, randomUUID });
   const stripeProvider = stripe.provider || "stripe";
   const discountDefinitions = discountDefinitionsByCode(discountCodes);
@@ -1570,7 +1605,7 @@ export const createPhotosByElieWorker = ({
       },
       updatedAt: requestedAt,
     };
-    await store.putOrder(sending);
+    await persistOrder(sending);
     try {
       const result = await emailClient.send(email);
       const sentAt = now().toISOString();
@@ -1601,7 +1636,7 @@ export const createPhotosByElieWorker = ({
           // claim for a later audit instead of misclassifying it as failed.
         }
       }
-      await store.putOrder(sent);
+      await persistOrder(sent);
       return reconcileFulfillmentSettlement(sent, { throwOnRevocation: true });
     } catch (error) {
       if (["paid_asset_revoked", "paid_asset_lifecycle_pending", "refund_blocks_fulfillment", "refund_authority_unavailable"].includes(error?.code)) throw error;
@@ -1631,7 +1666,7 @@ export const createPhotosByElieWorker = ({
           },
           updatedAt: failedAt,
         };
-        await store.putOrder(restored);
+        await persistOrder(restored);
         await reconcileFulfillmentSettlement(restored, { throwOnRevocation: true });
         throw Object.assign(new Error(error?.message || "Delivery email could not be sent."), {
           status: error?.status || 502,
@@ -1653,7 +1688,7 @@ export const createPhotosByElieWorker = ({
         },
         updatedAt: failedAt,
       };
-      await store.putOrder(failed);
+      await persistOrder(failed);
       return reconcileFulfillmentSettlement(failed, { throwOnRevocation: true });
     }
   };
@@ -1666,6 +1701,29 @@ export const createPhotosByElieWorker = ({
     const email = String(payload.email || payload.buyerEmail || "").trim().toLowerCase();
     if (!validEmail(email)) {
       return errorJson(400, "invalid_email", "Resending a delivery email requires the checkout email.");
+    }
+    if (rateLimiter?.check) {
+      const currentNow = now();
+      const checks = [
+        { scope: "resend-ip", key: clientIpFor(request), maxAttempts: 10, windowSeconds: 3600 },
+        { scope: "resend-order", key: `${orderId}`, maxAttempts: 3, windowSeconds: 3600 },
+      ];
+      for (const spec of checks) {
+        const rateCheck = await rateLimiter.check({ ...spec, now: currentNow });
+        if (!rateCheck.allowed) {
+          return json(
+            {
+              error: {
+                code: "order_email_resend_rate_limited",
+                message: "Too many delivery email resend attempts. Please try again later.",
+                details: { retryAfterSeconds: rateCheck.retryAfterSeconds },
+              },
+            },
+            429,
+            { ...PRIVATE_NO_STORE_HEADERS, "retry-after": String(rateCheck.retryAfterSeconds) },
+          );
+        }
+      }
     }
     let order = await store.getOrder(orderId);
     if (!order) return errorJson(404, "unknown_order", "Order was not found.");
@@ -1681,32 +1739,106 @@ export const createPhotosByElieWorker = ({
     return json({ order: publicOrder(sent), deliveryEmail: publicOrder(sent).deliveryEmail }, 200, PRIVATE_NO_STORE_HEADERS);
   };
 
-  const checkRecentPurchases = async (request) => {
+  const ordersForBuyerEmail = async (email) => {
+    const normalizedEmail = String(email || "").trim().toLowerCase();
+    if (!normalizedEmail) return { available: true, orders: [] };
+    if (typeof orderEmailIndex?.listOrderIdsByEmail === "function" && typeof store.getOrder === "function") {
+      const indexedIds = await orderEmailIndex.listOrderIdsByEmail(normalizedEmail);
+      if (indexedIds.length > 0) {
+        const fetched = await boundedConcurrent(indexedIds, 16, (id) => store.getOrder(id));
+        return {
+          available: true,
+          orders: fetched.filter(
+            (order) => order && String(order.buyerEmail || "").trim().toLowerCase() === normalizedEmail
+          ),
+        };
+      }
+      if (orderEmailIndex.authoritative) {
+        return { available: true, orders: [] };
+      }
+    }
+    if (typeof store.listOrders !== "function") {
+      return { available: false, orders: [] };
+    }
+    const allOrders = await store.listOrders();
+    const matching = allOrders.filter(
+      (order) => String(order?.buyerEmail || "").trim().toLowerCase() === normalizedEmail
+    );
+    if (matching.length > 0 && typeof orderEmailIndex?.recordOrder === "function") {
+      await boundedConcurrent(matching.slice(0, 200), 16, (order) => orderEmailIndex.recordOrder(order));
+    }
+    return { available: true, orders: matching };
+  };
+
+  const checkRecentPurchases = async (request, { credentialed = false } = {}) => {
+    const recentJson = (body, status = 200) => (
+      credentialed ? credentialedJson(request, body, status) : json(body, status, PRIVATE_NO_STORE_HEADERS)
+    );
+    const recentErrorJson = (status, code, message, details = undefined) => (
+      credentialed
+        ? credentialedErrorJson(request, status, code, message, details)
+        : errorJson(status, code, message, details)
+    );
     const payload = await parseJson(request);
     const buyerEmail = String(payload.email || payload.buyerEmail || "").trim().toLowerCase();
     if (!validEmail(buyerEmail)) {
-      return errorJson(400, "invalid_email", "Recent purchase checks require the checkout email.");
+      return recentErrorJson(400, "invalid_email", "Recent purchase checks require the checkout email.");
     }
     const items = normalizeProductLookupItems(payload.items || payload.basket || []);
     if (items.length) await assertLifecycleAllowed(items.map((item) => item.photoId), "recent-purchase-allowance");
-    if (!items.length) {
-      const nowDate = now();
-      const allowanceSeconds = boundedPositiveInteger(purchaseAllowanceSeconds, DEFAULT_DOWNLOAD_TOKEN_TTL_SECONDS);
-      return json({
+
+    let session = null;
+    if (isCredentialedOriginAllowed(request)) {
+      try {
+        session = await authSessionFor(request, { required: false });
+      } catch (error) {
+        if (error?.status !== 401 && error?.status !== 403) throw error;
+        session = null;
+      }
+    }
+    const nowDate = now();
+    const allowanceSeconds = boundedPositiveInteger(purchaseAllowanceSeconds, DEFAULT_DOWNLOAD_TOKEN_TTL_SECONDS);
+    const allowanceDays = Math.round(allowanceSeconds / SECONDS_PER_DAY);
+    const checkedAt = nowDate.toISOString();
+    const windowStartsAt = new Date(nowDate.getTime() - (allowanceSeconds * 1000)).toISOString();
+
+    if (!session?.authenticated || String(session.email || "").trim().toLowerCase() !== buyerEmail) {
+      return recentJson({
         source: PURCHASE_ALLOWANCE_SOURCE,
         sourceDetail: PURCHASE_ALLOWANCE_SOURCE_DETAIL,
-        allowanceDays: Math.round(allowanceSeconds / SECONDS_PER_DAY),
-        checkedAt: nowDate.toISOString(),
-        windowStartsAt: new Date(nowDate.getTime() - (allowanceSeconds * 1000)).toISOString(),
+        allowanceDays,
+        checkedAt,
+        windowStartsAt,
+        coveredCount: 0,
+        boundary: "account_session_required",
+        items: items.map((item) => ({
+          ...item,
+          covered: false,
+          boundary: "account_session_required",
+          purchasedAt: null,
+          allowanceEndsAt: null,
+        })),
+      });
+    }
+    if (!items.length) {
+      return recentJson({
+        source: PURCHASE_ALLOWANCE_SOURCE,
+        sourceDetail: PURCHASE_ALLOWANCE_SOURCE_DETAIL,
+        allowanceDays,
+        checkedAt,
+        windowStartsAt,
+        coveredCount: 0,
         items: [],
       });
     }
-    if (typeof store.listOrders !== "function") {
-      return json({
+    const history = await ordersForBuyerEmail(buyerEmail);
+    if (!history.available) {
+      return recentJson({
         source: PURCHASE_ALLOWANCE_SOURCE,
         sourceDetail: `${PURCHASE_ALLOWANCE_SOURCE_DETAIL}; purchase lookup is unavailable because the current store cannot list order records.`,
-        allowanceDays: Math.round(boundedPositiveInteger(purchaseAllowanceSeconds, DEFAULT_DOWNLOAD_TOKEN_TTL_SECONDS) / SECONDS_PER_DAY),
-        checkedAt: now().toISOString(),
+        allowanceDays,
+        checkedAt,
+        windowStartsAt,
         items: items.map((item) => ({
           ...item,
           covered: false,
@@ -1716,22 +1848,19 @@ export const createPhotosByElieWorker = ({
         })),
       });
     }
-    const nowDate = now();
-    const orders = await store.listOrders();
     const rows = purchaseAllowanceRows({
-      orders,
+      orders: history.orders,
       buyerEmail,
       items,
       nowDate,
       allowanceSeconds: purchaseAllowanceSeconds,
     });
-    const allowanceSeconds = boundedPositiveInteger(purchaseAllowanceSeconds, DEFAULT_DOWNLOAD_TOKEN_TTL_SECONDS);
-    return json({
+    return recentJson({
       source: PURCHASE_ALLOWANCE_SOURCE,
       sourceDetail: PURCHASE_ALLOWANCE_SOURCE_DETAIL,
-      allowanceDays: Math.round(allowanceSeconds / SECONDS_PER_DAY),
-      checkedAt: nowDate.toISOString(),
-      windowStartsAt: new Date(nowDate.getTime() - (allowanceSeconds * 1000)).toISOString(),
+      allowanceDays,
+      checkedAt,
+      windowStartsAt,
       coveredCount: rows.filter((row) => row.covered).length,
       items: rows,
     });
@@ -1739,9 +1868,10 @@ export const createPhotosByElieWorker = ({
 
   const accountOrdersFor = async (email) => {
     const normalizedEmail = String(email || "").trim().toLowerCase();
-    if (!normalizedEmail || typeof store.listOrders !== "function") return [];
-    const orders = await store.listOrders();
-    const matching = orders
+    if (!normalizedEmail) return [];
+    const history = await ordersForBuyerEmail(normalizedEmail);
+    if (!history.available) return [];
+    const matching = history.orders
       .filter((order) => String(order?.buyerEmail || "").trim().toLowerCase() === normalizedEmail)
       .sort((left, right) => orderTime(right) - orderTime(left));
     const visible = [];
@@ -1939,7 +2069,7 @@ export const createPhotosByElieWorker = ({
       createdAt,
       updatedAt: createdAt,
     };
-    await store.putOrder(order);
+    await persistOrder(order);
     await recordAnalytics({
       event: "checkout_session_created",
       checkoutMode,
@@ -2128,8 +2258,8 @@ export const createPhotosByElieWorker = ({
     if (response.status < 400) {
       const downloadedAt = nowDate.toISOString();
       const updatedDownload = await store.recordDownload(token, downloadedAt);
-      if (updatedDownload?.orderId && typeof store.updateOrder === "function") {
-        await store.updateOrder(updatedDownload.orderId, (order) => appendDownloadEvent(order, downloadRecord, downloadedAt));
+      if (updatedDownload?.orderId && mutateOrder) {
+        await mutateOrder(updatedDownload.orderId, (order) => appendDownloadEvent(order, downloadRecord, downloadedAt));
       }
       await recordAnalytics({
         event: "download_success",
@@ -3873,6 +4003,26 @@ export const createPhotosByElieWorker = ({
       return credentialedErrorJson(request, 503, "real_estate_auth_unavailable", "Real-estate client login is not configured.");
     }
     const payload = await parseJson(request);
+    if (rateLimiter?.check) {
+      const target = String(payload?.galleryKey || payload?.username || payload?.customer || "").trim().toLowerCase();
+      const rateCheck = await rateLimiter.check({
+        scope: "re-login",
+        key: `${clientIpFor(request)}:${target}`,
+        maxAttempts: 10,
+        windowSeconds: 900,
+        now: now(),
+      });
+      if (!rateCheck.allowed) {
+        return credentialedErrorJson(
+          request,
+          429,
+          "real_estate_login_rate_limited",
+          "Too many real-estate login attempts. Please wait before trying again.",
+          { retryAfterSeconds: rateCheck.retryAfterSeconds },
+          { "retry-after": String(rateCheck.retryAfterSeconds) },
+        );
+      }
+    }
     const { session, cookie } = await realEstateAuth.login(payload, request);
     return credentialedJson(request, { session }, 200, { "set-cookie": cookie });
   };
@@ -4130,7 +4280,8 @@ export const createPhotosByElieWorker = ({
       || path.startsWith("/access-console/")
       || path === "/shared-galleries"
       || path === "/analytics/events"
-      || path === "/checkout/account";
+      || path === "/checkout/account"
+      || (path === "/purchases/recent" && Boolean(request.headers.get("origin")) && isCredentialedOriginAllowed(request));
     if (usesCredentialedCors && !isCredentialedOriginAllowed(request)) {
       return credentialedErrorJson(request, 403, "cors_origin_forbidden", "This browser origin is not allowed for credentialed requests.");
     }
@@ -4249,7 +4400,7 @@ export const createPhotosByElieWorker = ({
         const session = await authSessionFor(request, { required: true });
         return await createCheckout(request, "account", session);
       }
-      if (request.method === "POST" && path === "/purchases/recent") return await checkRecentPurchases(request);
+      if (request.method === "POST" && path === "/purchases/recent") return await checkRecentPurchases(request, { credentialed: usesCredentialedCors });
       if (request.method === "POST" && path === "/stripe-webhook") return await stripeWebhook(request);
       if (request.method === "POST" && path === "/mock-stripe/pay") return await mockPay(request);
       if ((request.method === "GET" || request.method === "POST") && path === "/real-estate/access-login") return await loginRealEstateWithAccess(request);

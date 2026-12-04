@@ -17,11 +17,29 @@ const jsonPut = async (namespace, key, value, options = undefined) => {
   return clone(value);
 };
 
+const boundedMap = async (items, concurrency, mapper) => {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return [];
+  const width = Math.max(1, Math.min(list.length, Math.floor(Number(concurrency) || 16)));
+  const results = new Array(list.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: width }, async () => {
+    while (cursor < list.length) {
+      const index = cursor++;
+      results[index] = await mapper(list[index], index);
+    }
+  }));
+  return results;
+};
+
 export const createKvStore = ({
   namespace,
   prefix = "pbe",
   checkoutSessionTtlSeconds = 60 * 60 * 24 * 90,
   downloadTtlSeconds = 60 * 60 * 24 * 31,
+  listConcurrency = 16,
+  onOrderWrite = null,
+  orderEmailIndex = null,
 } = {}) => {
   if (!namespace) throw new Error("createKvStore requires a KV namespace binding.");
 
@@ -30,6 +48,11 @@ export const createKvStore = ({
   const putOrder = async (order) => {
     await jsonPut(namespace, key("orders", order.id), order);
     if (order.checkoutSessionId) await namespace.put(key("checkout", order.checkoutSessionId), order.id, putOptions(checkoutSessionTtlSeconds));
+    if (typeof onOrderWrite === "function") {
+      await onOrderWrite(clone(order));
+    } else if (typeof orderEmailIndex?.recordOrder === "function") {
+      await orderEmailIndex.recordOrder(clone(order));
+    }
     return clone(order);
   };
 
@@ -46,12 +69,13 @@ export const createKvStore = ({
         ...(cursor ? { cursor } : {}),
       });
       const entries = page?.keys || page?.objects || [];
-      await Promise.all(entries.map(async (entry) => {
+      const pageOrders = await boundedMap(entries, listConcurrency, async (entry) => {
         const name = entry?.name || entry?.key;
-        if (!name) return;
-        const value = await jsonGet(namespace, name);
+        return name ? jsonGet(namespace, name) : null;
+      });
+      for (const value of pageOrders) {
         if (value) orders.push(value);
-      }));
+      }
       cursor = page?.cursor || (page?.truncated ? page?.cursor : undefined);
       if (page?.list_complete === true) cursor = undefined;
       if (page?.truncated === false) cursor = undefined;

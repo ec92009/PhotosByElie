@@ -28,9 +28,48 @@ import { createD1NewsletterStore, handleNewsletterRequest, isNewsletterRequest }
 import { createD1SidecarStateStore } from "./sidecar-state-store.mjs";
 import { createStripeClient } from "./stripe-client.mjs";
 import { collections, frameOptions, resolutions, storefrontPolicy, videoPriceTiers } from "./photos-catalog.generated.mjs";
+import { PRIVATE_REAL_ESTATE_MEDIA_IDS, REAL_ESTATE_CLIENT_CONTEXTS } from "./real-estate-contexts.generated.mjs";
 import { REAL_ESTATE_GALLERY_RELEASES } from "./real-estate-gallery-releases.generated.mjs";
+import { verifyRealEstateMediaCapability } from "./real-estate-media-capability.mjs";
 
 const catalog = createCatalogIndex({ collections, resolutions, frameOptions, videoPriceTiers, storefrontPolicy });
+
+const releasedRealEstatePhotoIds = new Set(
+  Object.values(REAL_ESTATE_GALLERY_RELEASES || {})
+    .flatMap((release) => (Array.isArray(release?.allowedPhotoIds) ? release.allowedPhotoIds : []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean),
+);
+
+const isPublicStorefrontOnlyPhoto = (mediaId) => {
+  const entry = catalog.photos.get(mediaId);
+  if (!entry) return false;
+  if (releasedRealEstatePhotoIds.has(mediaId)) return false;
+  if (/^RE\s+\d{4}\b/i.test(String(entry.photo?.title || "").trim())) return false;
+  return true;
+};
+
+const privateRealEstateOnlyIds = new Set(
+  [...PRIVATE_REAL_ESTATE_MEDIA_IDS, ...releasedRealEstatePhotoIds]
+    .map((id) => String(id || "").trim())
+    .filter((id) => id && !isPublicStorefrontOnlyPhoto(id)),
+);
+
+const expoMediaIdForKey = (key) => {
+  const match = /^expo\/([^/]+)\.[A-Za-z0-9]+$/i.exec(String(key || ""));
+  if (!match) return "";
+  return match[1].replace(/_(?:900|1800)$/i, "");
+};
+
+export const realEstateMediaAllowed = async (request, env = {}, key = "") => {
+  const url = request instanceof URL ? request : new URL(request.url);
+  const resolvedKey = key || decodeURIComponent(url.pathname.replace(/^\/media\/?/, "")).replace(/^\/+/, "");
+  const mediaId = expoMediaIdForKey(resolvedKey);
+  if (!mediaId || !privateRealEstateOnlyIds.has(mediaId)) return true;
+  const secret = String(env?.REAL_ESTATE_SESSION_SECRET || "").trim();
+  if (!secret) return false;
+  return verifyRealEstateMediaCapability(url, { secret, objectKey: resolvedKey });
+};
 
 const requiredBinding = (env, key) => {
   if (!env?.[key]) throw new Error(`Missing Worker binding: ${key}`);
@@ -351,6 +390,13 @@ const publicMediaResponse = async (request, env) => {
     });
   }
 
+  if (!(await realEstateMediaAllowed(request, env, key))) {
+    return new Response("Real-estate login is required", {
+      status: 403,
+      headers: unavailableHeaders(),
+    });
+  }
+
   if (key.startsWith("assets/music/") && !isNonRevocablePublicAsset(key)) {
     return new Response("Media not found", {
       status: 404,
@@ -560,6 +606,8 @@ export default {
         downloadBaseUrl: workerPublicUrl,
         assertAssetsAllowed: (mediaIds, context, expectedFence) => lifecycleDenyStore.assertAllowed(mediaIds, context, expectedFence),
       }),
+      realEstateClientContexts: REAL_ESTATE_CLIENT_CONTEXTS,
+      realEstateMediaSecret: env.REAL_ESTATE_SESSION_SECRET || "",
       realEstateAuth: realEstateGalleries.length && env.REAL_ESTATE_SESSION_SECRET ? createRealEstateAuth({
         galleries: realEstateGalleries,
         credentialStore: accessUserRegistry,

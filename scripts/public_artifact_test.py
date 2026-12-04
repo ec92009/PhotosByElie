@@ -589,6 +589,37 @@ fs.writeFileSync(output, '<?xml version="1.0" encoding="UTF-8"?>\\n<rss version=
                 (self.root / "feeds/google-merchant.xml").resolve(),
             )
 
+    def test_real_estate_client_manifests_excluded_and_negative_gated(self) -> None:
+        re_manifests = (
+            "assets/real-estate/agnes/app-context.js",
+            "assets/real-estate/corine/app-context.js",
+            "assets/real-estate/elie/app-context.js",
+        )
+        for name in re_manifests:
+            self.assertIn(name, NEGATIVE_PATHS)
+            self.assertNotIn(name, self.policy["files"])
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("window.photosByElieRealEstateImport = { private: true };\n")
+
+        self.build()
+        for name in re_manifests:
+            self.assertFalse((self.output / "site" / name).exists(), name)
+        self.assertTrue((self.output / "site/assets/real-estate/slideshow-music.json").is_file())
+        self.assertTrue(
+            (self.output / "site/assets/real-estate/re-marketing-portfolio/living-room.jpg").is_file()
+        )
+
+        for name in re_manifests:
+            with self.subTest(name=name):
+                original = list(self.policy["files"])
+                self.policy["files"].append(name)
+                self.save_policy()
+                with self.assertRaisesRegex(ValueError, "forbidden public path"):
+                    prepare(self.root, self.output, replace=True)
+                self.policy["files"] = original
+                self.save_policy()
+
 
 if __name__ == "__main__":
     unittest.main()

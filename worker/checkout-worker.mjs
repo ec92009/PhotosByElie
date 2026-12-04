@@ -6,6 +6,8 @@ import { createMemoryOwnerDeviceAuthStore } from "./owner-device-auth-store.mjs"
 import { createMemoryOwnerEnrollmentHandoffStore } from "./owner-enrollment-handoff-store.mjs";
 import { createMemorySidecarStateStore } from "./sidecar-state-store.mjs";
 import { canonicalRealEstateGalleryKey } from "./real-estate-gallery-key.mjs";
+import { REAL_ESTATE_CLIENT_CONTEXTS } from "./real-estate-contexts.generated.mjs";
+import { signRealEstateContextPayload } from "./real-estate-media-capability.mjs";
 import { ownerApiV1Response, resolveOwnerApiV1Route } from "./owner-api-v1.mjs";
 import { createPaidOrderFulfillment } from "./paid-order-fulfillment.mjs";
 import { createPaidOrderRefund } from "./paid-order-refund.mjs";
@@ -32,6 +34,11 @@ const PBE_OWNER_CAPABILITIES = Object.freeze([
   "asset.rating",
   "asset.color",
 ]);
+const REAL_ESTATE_CLIENT_GALLERY_KEYS = Object.freeze({
+  agnes: "agnes-la-concha-common",
+  corine: "corine-real-estate",
+  elie: "Elie-gallery",
+});
 const PURCHASE_ALLOWANCE_SOURCE = "photosbyelie-worker-order-ledger";
 const PURCHASE_ALLOWANCE_SOURCE_DETAIL = "PhotosByElie checkout Worker order records in ORDERS_KV";
 const SECONDS_PER_DAY = 60 * 60 * 24;
@@ -1456,6 +1463,8 @@ export const createPhotosByElieWorker = ({
   realEstateOriginals = null,
   realEstateAuth = null,
   realEstateDeliverables = null,
+  realEstateClientContexts = REAL_ESTATE_CLIENT_CONTEXTS,
+  realEstateMediaSecret = "",
   googleOAuthAuth = null,
   accessAuth = null,
   accessUserRegistry = createMemoryAccessUserRegistry(),
@@ -4027,6 +4036,101 @@ export const createPhotosByElieWorker = ({
     return credentialedJson(request, { session }, 200, { "set-cookie": cookie });
   };
 
+  const getRealEstateLoginMeta = async (request) => {
+    const client = String(new URL(request.url).searchParams.get("client") || "").trim().toLowerCase();
+    const galleryKey = Object.hasOwn(REAL_ESTATE_CLIENT_GALLERY_KEYS, client)
+      ? REAL_ESTATE_CLIENT_GALLERY_KEYS[client]
+      : "";
+    if (!galleryKey) {
+      return credentialedErrorJson(
+        request,
+        404,
+        "unknown_real_estate_client",
+        "Real-estate client gallery was not found.",
+        undefined,
+        PRIVATE_NO_STORE_HEADERS,
+      );
+    }
+    return credentialedJson(request, { client, galleryKey }, 200, PRIVATE_NO_STORE_HEADERS);
+  };
+
+  const getRealEstateContext = async (request) => {
+    const url = new URL(request.url);
+    const client = String(url.searchParams.get("client") || "").trim().toLowerCase();
+    const galleryKey = Object.hasOwn(REAL_ESTATE_CLIENT_GALLERY_KEYS, client)
+      ? REAL_ESTATE_CLIENT_GALLERY_KEYS[client]
+      : "";
+    if (!galleryKey) {
+      return credentialedErrorJson(
+        request,
+        404,
+        "unknown_real_estate_client",
+        "Real-estate client gallery was not found.",
+        undefined,
+        PRIVATE_NO_STORE_HEADERS,
+      );
+    }
+    let authorized = false;
+    if (realEstateAuth && typeof realEstateAuth.requireSession === "function") {
+      try {
+        await realEstateAuth.requireSession(request, galleryKey);
+        authorized = true;
+      } catch {
+        // Fall through to Google Access / cloud-render capability checks.
+      }
+    }
+    if (!authorized) {
+      try {
+        const accessSession = await authSessionFor(request, { required: false });
+        if (accessSession?.authenticated && canUseRealEstateGallery(accessSession, galleryKey)) {
+          authorized = true;
+        }
+      } catch {
+        // Fall through to cloud-render capability check.
+      }
+    }
+    if (!authorized) {
+      const jobId = String(url.searchParams.get("jobId") || url.searchParams.get("cloudRenderJob") || "").trim();
+      const renderToken = String(url.searchParams.get("token") || url.searchParams.get("cloudRenderToken") || "").trim();
+      if (jobId && renderToken && realEstateDeliverables && typeof realEstateDeliverables.getCloudAssemblyRenderJob === "function") {
+        try {
+          await realEstateDeliverables.getCloudAssemblyRenderJob({ galleryKey, jobId, renderToken });
+          authorized = true;
+        } catch {
+          authorized = false;
+        }
+      }
+    }
+    if (!authorized) {
+      return credentialedErrorJson(
+        request,
+        401,
+        "real_estate_login_required",
+        "Real-estate login is required.",
+        undefined,
+        PRIVATE_NO_STORE_HEADERS,
+      );
+    }
+    const rawContext = Object.hasOwn(realEstateClientContexts || {}, client)
+      ? realEstateClientContexts[client]
+      : null;
+    if (!rawContext || typeof rawContext !== "object") {
+      return credentialedErrorJson(
+        request,
+        503,
+        "real_estate_context_unavailable",
+        "Real-estate client context is not configured.",
+        undefined,
+        PRIVATE_NO_STORE_HEADERS,
+      );
+    }
+    const mediaSecret = String(realEstateMediaSecret || "").trim();
+    const context = mediaSecret
+      ? await signRealEstateContextPayload(rawContext, { secret: mediaSecret, now })
+      : structuredClone(rawContext);
+    return credentialedJson(request, { client, galleryKey, context }, 200, PRIVATE_NO_STORE_HEADERS);
+  };
+
   const getRealEstateSession = async (request) => {
     if (!realEstateAuth || typeof realEstateAuth.requireSession !== "function") {
       return credentialedErrorJson(request, 503, "real_estate_auth_unavailable", "Real-estate client login is not configured.");
@@ -4404,6 +4508,8 @@ export const createPhotosByElieWorker = ({
       if (request.method === "POST" && path === "/stripe-webhook") return await stripeWebhook(request);
       if (request.method === "POST" && path === "/mock-stripe/pay") return await mockPay(request);
       if ((request.method === "GET" || request.method === "POST") && path === "/real-estate/access-login") return await loginRealEstateWithAccess(request);
+      if (request.method === "GET" && path === "/real-estate/login-meta") return await getRealEstateLoginMeta(request);
+      if (request.method === "GET" && path === "/real-estate/context") return await getRealEstateContext(request);
       if (request.method === "POST" && path === "/real-estate/login") return await loginRealEstate(request);
       if (request.method === "GET" && path === "/real-estate/session") return await getRealEstateSession(request);
       if (request.method === "POST" && path === "/real-estate/logout") return await logoutRealEstate(request);

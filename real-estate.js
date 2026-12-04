@@ -11,6 +11,20 @@
   const pageVersion = pageParams.get("v");
   const contextVersion = pageVersion ? `?v=${encodeURIComponent(pageVersion)}` : "";
   const knownClientContexts = new Set(["agnes", "corine", "elie"]);
+  const realEstateClientAliases = {
+    agnes: "agnes",
+    "agnes-la-concha-common": "agnes",
+    corine: "corine",
+    "corine-real-estate": "corine",
+    "corine-gallery": "corine",
+    elie: "elie",
+    "elie-gallery": "elie",
+  };
+  const realEstateClientGalleryKeys = {
+    agnes: "agnes-la-concha-common",
+    corine: "corine-real-estate",
+    elie: "Elie-gallery",
+  };
   const requestedClientContext = String(pageParams.get("client") || "").trim().toLowerCase();
   if (!isLocalHost && !requestedClientContext && !pageParams.get("context")) {
     const accountLanding = new URL("./", window.location.href);
@@ -19,11 +33,12 @@
     window.location.replace(accountLanding.href);
     return;
   }
-  const defaultClientContext = knownClientContexts.has(requestedClientContext) ? requestedClientContext : "elie";
+  const normalizedClientContext = realEstateClientAliases[requestedClientContext] || requestedClientContext;
+  const defaultClientContext = knownClientContexts.has(normalizedClientContext) ? normalizedClientContext : "elie";
   const defaultLocalContext = `./tmp/real-estate-import/${defaultClientContext}/app-context.js${contextVersion}`;
-  const defaultPublicContext = `./assets/real-estate/${defaultClientContext}/app-context.js${contextVersion}`;
   const contextParam = pageParams.get("context");
-  const contextUrl = contextParam || (isLocalHost ? defaultLocalContext : defaultPublicContext);
+  const contextUrl = contextParam || (isLocalHost ? defaultLocalContext : "");
+  const usesRemoteContext = () => !isLocalHost && !contextParam;
   const pdfFormatKey = "photosbyelie-real-estate-pdf-format";
   const pdfOrientationKey = "photosbyelie-real-estate-pdf-orientation";
   const slideshowPhotoSecondsKey = "photosbyelie-real-estate-slideshow-photo-seconds";
@@ -590,6 +605,8 @@
   const unlockFromAccessLogin = async ({ redirectOnUnauthorized = false } = {}) => {
     const result = await loginWithAccess({ redirectOnUnauthorized });
     if (!result) return false;
+    clearLogoutFromHistory();
+    if (usesRemoteContext()) await loadRemoteRealEstateContext();
     const session = result.session || {};
     const username = session.username || result.access?.user?.email || state.payload?.customer?.username || state.payload?.customer?.name || "";
     state.unlocked = true;
@@ -597,8 +614,8 @@
     if (elements.loginName && username) elements.loginName.value = username;
     writeSessionCredentials(username);
     writeSession(username);
-    clearLogoutFromHistory();
-    syncAuthUi();
+    renderHero();
+    render();
     setStatus(`${state.photos.length} visible / ${state.photos.length} media`);
     fetchCloudDeliverables({ quiet: true }).catch(() => {});
     scheduleVideoExportSynthesis(1000);
@@ -662,21 +679,43 @@
     return false;
   };
 
+  const hasSignedMediaCapability = (raw) => {
+    if (!raw) return false;
+    try {
+      const url = new URL(raw, window.location.href);
+      return url.pathname.startsWith("/media/")
+        && url.searchParams.has("reExp")
+        && url.searchParams.has("reSig");
+    } catch {
+      return false;
+    }
+  };
+
   const imageFor = (photo, size = "gallery") => {
     const preview = photo?.media?.publicPreview || {};
-    const remoteUrl = size === "detail"
-      ? publicMediaUrl(preview.detailKey || photo?.cloudPdfSource?.publicKey)
-      : publicMediaUrl(preview.galleryKey);
-    if (!isLocalHost && remoteUrl) return remoteUrl;
-    return safeUrl(
+    const configuredUrl = safeUrl(
       size === "detail"
         ? preview.detailUrl || preview.previewUrl || photo?.imageSrc || preview.galleryUrl || photo?.gallerySrc
         : preview.galleryUrl || preview.thumbnailUrl || photo?.gallerySrc || preview.detailUrl || photo?.imageSrc
     );
+    if (hasSignedMediaCapability(configuredUrl)) return configuredUrl;
+    const remoteUrl = size === "detail"
+      ? publicMediaUrl(preview.detailKey || photo?.cloudPdfSource?.publicKey)
+      : publicMediaUrl(preview.galleryKey);
+    if (!isLocalHost && remoteUrl) return remoteUrl;
+    return configuredUrl;
   };
 
   const videoPreviewFor = (photo) => {
     const preview = photo?.media?.publicPreview || {};
+    const configuredUrl = safeUrl(
+      preview.detailVideoUrl
+      || preview.videoUrl
+      || preview.previewVideoUrl
+      || photo?.media?.video?.previewUrl
+      || ""
+    );
+    if (hasSignedMediaCapability(configuredUrl)) return configuredUrl;
     const remoteUrl = publicMediaUrl(
       preview.detailVideoKey
       || preview.videoKey
@@ -684,13 +723,7 @@
       || photo?.media?.video?.publicPreviewKey
     );
     if (!isLocalHost && remoteUrl) return remoteUrl;
-    return safeUrl(
-      preview.detailVideoUrl
-      || preview.videoUrl
-      || preview.previewVideoUrl
-      || photo?.media?.video?.previewUrl
-      || ""
-    );
+    return configuredUrl;
   };
 
   const mediaTypeFor = (photo) => String(photo?.media?.type || photo?.mediaType || "photo").toLowerCase() === "video" ? "video" : "photo";
@@ -3197,11 +3230,12 @@
 
   const slideshowImageUrlsFor = (photo) => {
     const directUrl = imageFor(photo, "detail");
+    const galleryFallbackUrl = imageFor(photo, "gallery");
     const keys = slideshowImageKeysFor(photo);
     const workerUrls = keys.map(workerMediaUrl).filter(Boolean);
     const publicUrls = keys.map(publicMediaUrl).filter(Boolean);
-    const candidates = isLocalHost
-      ? [directUrl, ...workerUrls, ...publicUrls]
+    const candidates = (isLocalHost || hasSignedMediaCapability(directUrl))
+      ? [directUrl, galleryFallbackUrl, ...workerUrls, ...publicUrls]
       : [...workerUrls, directUrl, ...publicUrls];
     return candidates.filter(Boolean).filter((url, index, urls) => urls.indexOf(url) === index);
   };
@@ -5425,11 +5459,12 @@
 
   const pdfImageUrlsFor = (photo) => {
     const directUrl = imageFor(photo, "detail");
+    const galleryFallbackUrl = imageFor(photo, "gallery");
     const keys = pdfImageKeysFor(photo);
     const workerUrls = keys.map(workerMediaUrl).filter(Boolean);
     const publicUrls = keys.map(publicMediaUrl).filter(Boolean);
-    const candidates = isLocalHost
-      ? [directUrl, ...workerUrls, ...publicUrls]
+    const candidates = (isLocalHost || hasSignedMediaCapability(directUrl))
+      ? [directUrl, galleryFallbackUrl, ...workerUrls, ...publicUrls]
       : [...workerUrls, directUrl, ...publicUrls];
     return candidates.filter(Boolean).filter((url, index, urls) => urls.indexOf(url) === index);
   };
@@ -6845,20 +6880,21 @@
 
     elements.loginForm?.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const enteredUser = normalizeCredential(elements.loginName?.value);
-      const enteredCode = normalizeCredential(elements.loginCode?.value);
       try {
         await loginWithWorker(elements.loginName?.value || "", elements.loginCode?.value || "");
+        clearLogoutFromHistory();
+        if (usesRemoteContext()) await loadRemoteRealEstateContext();
       } catch (error) {
         if (elements.loginStatus) elements.loginStatus.textContent = error?.message || "Username/email or password is incorrect.";
         return;
       }
+      const username = elements.loginName?.value || state.payload?.customer?.username || "";
       state.unlocked = true;
       if (elements.loginCode) elements.loginCode.value = "";
-      writeSessionCredentials(elements.loginName?.value || "");
-      writeSession(elements.loginName?.value || "");
-      clearLogoutFromHistory();
-      syncAuthUi();
+      writeSessionCredentials(username);
+      writeSession(username);
+      renderHero();
+      render();
       setStatus(`${state.photos.length} visible / ${state.photos.length} media`);
       fetchCloudDeliverables({ quiet: true }).catch(() => {});
       scheduleVideoExportSynthesis(1000);
@@ -7299,12 +7335,48 @@
     if (state.unlocked) scheduleVideoExportSynthesis(1200);
   };
 
+  const loadRemoteRealEstateContext = async ({ jobId = "", renderToken = "" } = {}) => {
+    const baseUrl = workerBaseUrl();
+    if (!baseUrl) throw new Error("Real-estate gallery requires the Photos By Elie Worker.");
+    const url = new URL(`${baseUrl}/real-estate/context`);
+    url.searchParams.set("client", defaultClientContext);
+    if (jobId) url.searchParams.set("jobId", jobId);
+    if (renderToken) url.searchParams.set("token", renderToken);
+    const response = await fetch(url.href, {
+      credentials: "include",
+      cache: "no-store",
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body?.context) throw realEstateWorkerError(response, body);
+    const payload = body.context;
+    const galleryKey = body.galleryKey || payload?.gallery?.key || realEstateClientGalleryKeys[defaultClientContext] || "";
+    window.photosByElieRealEstateImport = payload;
+    window.photosByElieRealEstateGalleryKey = galleryKey;
+    if (galleryKey) {
+      window.photosByElieData = {
+        ...(window.photosByElieData || {}),
+        [galleryKey]: payload.gallery || { key: galleryKey, photos: payload.photos || [] },
+      };
+    }
+    initializeFromPayload(payload);
+    return payload;
+  };
+  window.loadRemoteRealEstateContext = loadRemoteRealEstateContext;
+
   const initialize = async () => {
     let initialized = false;
     try {
-      if (!window.photosByElieRealEstateImport) await loadScript(contextUrl);
-      if (!window.photosByElieRealEstateImport) throw new Error("No real-estate context loaded.");
-      initializeFromPayload(window.photosByElieRealEstateImport);
+      if (!usesRemoteContext() || window.photosByElieRealEstateImport) {
+        if (!window.photosByElieRealEstateImport) await loadScript(contextUrl);
+        if (!window.photosByElieRealEstateImport) throw new Error("No real-estate context loaded.");
+        initializeFromPayload(window.photosByElieRealEstateImport);
+      } else {
+        const galleryKey = realEstateClientGalleryKeys[defaultClientContext] || "Elie-gallery";
+        if (pageParams.has("logout")) clearAuthState();
+        state.gallery = { key: galleryKey, photos: [] };
+        state.unlocked = false;
+        syncAuthUi();
+      }
       initialized = true;
     } catch (error) {
       elements.grid.innerHTML = `
@@ -7318,12 +7390,17 @@
     bindEvents();
     if (initialized) {
       if (isCloudRenderMode) {
-        state.unlocked = true;
-        syncAuthUi();
-        runCloudRenderJob().catch((error) => {
+        try {
+          if (usesRemoteContext() && !window.photosByElieRealEstateImport) {
+            await loadRemoteRealEstateContext({ jobId: cloudRenderJobId, renderToken: cloudRenderToken });
+          }
+          state.unlocked = true;
+          syncAuthUi();
+          await runCloudRenderJob();
+        } catch (error) {
           console.error("Cloud render job failed", error);
           setCloudRenderStatus("failed", error?.message || "Cloud render job failed.");
-        });
+        }
         return;
       }
       const accessMode = pageParams.get("access");
@@ -7331,25 +7408,30 @@
         unlockFromAccessLogin({ redirectOnUnauthorized: false }).catch((error) => {
           window.location.replace(siteSignInUrl());
         });
-      } else if (!state.unlocked && accessMode === "password") {
+      } else if (!state.unlocked && (accessMode === "password" || (usesRemoteContext() && !pageParams.has("logout")))) {
         const sessionUrl = new URL(`${workerBaseUrl()}/real-estate/session`);
         sessionUrl.searchParams.set("galleryKey", state.gallery?.key || "");
         fetch(sessionUrl.href, { cache: "no-store", credentials: "include" })
           .then(async (response) => {
             const body = await response.json().catch(() => ({}));
             if (!response.ok) throw realEstateWorkerError(response, body);
+            clearLogoutFromHistory();
+            if (usesRemoteContext()) await loadRemoteRealEstateContext();
             const username = body?.session?.username || state.payload?.customer?.username || "";
             state.unlocked = true;
             writeSessionCredentials(username);
             writeSession(username);
-            syncAuthUi();
+            renderHero();
+            render();
             setStatus(`${state.photos.length} visible / ${state.photos.length} media`);
             fetchCloudDeliverables({ quiet: true }).catch(() => {});
             scheduleVideoExportSynthesis(1000);
           })
-          .catch(() => window.location.replace(siteSignInUrl()));
+          .catch(() => {
+            if (!elements.loginForm) window.location.replace(siteSignInUrl());
+          });
       } else if (!state.unlocked) {
-        window.location.replace(siteSignInUrl());
+        if (!elements.loginForm) window.location.replace(siteSignInUrl());
         return;
       }
       window.setTimeout(() => showHelp(), 160);

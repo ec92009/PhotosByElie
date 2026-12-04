@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { selectMerchantProducts, renderMerchantXml } from "./build_google_merchant_feed.mjs";
+import { selectMerchantProducts, renderMerchantXml, filterProductKeywords } from "./build_google_merchant_feed.mjs";
 import { loadSeo } from "./build_public_seo.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -90,6 +90,91 @@ test("Google Merchant feed fails closed on empty visibility and enforces live pr
   assert.match(xml, /<g:shipping><g:country>US<\/g:country><g:service>Instant Digital Download<\/g:service><g:price>0\.00 USD<\/g:price><\/g:shipping>/);
   assert.doesNotMatch(xml, /spain-revoked-1/);
   assert.doesNotMatch(xml, /spain-lowres-1/);
+});
+
+test("filterProductKeywords strips calendar, time, season, and redundant location/collection tokens", (t) => {
+  const cleaned = filterProductKeywords({
+    collectionTitle: "USA",
+    location: "San Diego, California, United States",
+    keywords: [
+      "USA",
+      "United States",
+      "February 2016",
+      "2016",
+      "afternoon",
+      "daytime",
+      "winter",
+      "Spring",
+      "Fall",
+      "morning",
+      "evening",
+      "night",
+      "summer",
+      "autumn",
+      "San Diego",
+      "california",
+      "Tiger",
+      "tiger",
+      "Zoo",
+      "Wildlife",
+      "Big Cat",
+      "Animal",
+      "Portrait",
+      "Nature",
+      "Outdoor",
+      "Extra",
+    ],
+  });
+  assert.deepEqual(cleaned, [
+    "Tiger",
+    "Zoo",
+    "Wildlife",
+    "Big Cat",
+    "Animal",
+    "Portrait",
+    "Nature",
+    "Outdoor",
+  ]);
+
+  const folder = makeMerchantFixture(t);
+  const catalog = path.join(folder, "assets/catalog/photosbyelie.sqlite");
+  execFileSync(process.env.PYTHON || "python3", ["-c", `
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executemany("INSERT INTO keyword_terms VALUES (?, ?)", [
+  (4, "Spain"), (5, "Granada"), (6, "February 2016"), (7, "2016"),
+  (8, "afternoon"), (9, "daytime"), (10, "winter"), (11, "Morning"), (12, "FALL"), (13, "Courtyard"),
+])
+c.execute("UPDATE media_items SET keyword_ids = '4,5,6,7,8,9,10,11,12,13,1,2' WHERE media_id = 'spain-curated-1'")
+c.execute("UPDATE media_items SET keyword_ids = '6,7,8,9,10' WHERE media_id = 'france-highres-1'")
+c.commit()
+`, catalog]);
+
+  const items = selectMerchantProducts({
+    repoRoot: folder,
+    visibleSet: new Set(["spain-curated-1", "france-highres-1"]),
+  });
+  assert.match(items[0].description, /Subjects & details: Courtyard, arches\./);
+  assert.doesNotMatch(items[0].description, /February 2016|2016|afternoon|daytime|winter|Morning|FALL/);
+  assert.doesNotMatch(items[1].description, /Subjects & details:/);
+});
+
+test("build_google_merchant_feed CLI writes staged --output without mutating tracked feeds/google-merchant.xml", (t) => {
+  const folder = makeMerchantFixture(t);
+  const visibleFile = path.join(folder, "visible.json");
+  fs.writeFileSync(visibleFile, JSON.stringify({ visibleMediaIds: ["spain-curated-1", "france-highres-1"] }));
+  const stagedPath = path.join(folder, "tmp/public-feeds/google-merchant.xml");
+  execFileSync(process.execPath, [
+    path.join(root, "scripts/build_google_merchant_feed.mjs"),
+    "--repo-root", folder,
+    "--visible-ids-file", visibleFile,
+    "--output", stagedPath,
+    "--as-of", "2026-12-04",
+  ]);
+  assert.equal(fs.existsSync(path.join(folder, "feeds/google-merchant.xml")), false);
+  const xml = fs.readFileSync(stagedPath, "utf8");
+  assert.match(xml, /<atom:link href="https:\/\/photos-by-elie\.com\/feeds\/google-merchant\.xml" rel="self" type="application\/rss\+xml" \/>/);
+  assert.match(xml, /<g:id>pbe-spain-curated-1-jpg-6mp<\/g:id>/);
 });
 
 test("window.photosByElieSeo.productJsonLd emits single Offer for ?option=<id> and AggregateOffer otherwise", () => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -15,8 +16,20 @@ from unittest.mock import patch
 
 from scripts.check_public_release import check_release
 from scripts.prepare_public_artifact import prepare
-from scripts.public_artifact_policy import CATALOG, NEGATIVE_PATHS, POLICY, release_identity, sha256
-from scripts.validate_public_artifact import local_reference, validate_package
+from scripts.public_artifact_policy import (
+    CATALOG,
+    NEGATIVE_PATHS,
+    POLICY,
+    release_identity,
+    sha256,
+    source_files,
+)
+from scripts.validate_public_artifact import (
+    local_reference,
+    parse_robots_wildcard_rules,
+    robots_allows,
+    validate_package,
+)
 from scripts.verify_public_release import verify_origins
 
 
@@ -46,6 +59,14 @@ class PublicArtifactTest(unittest.TestCase):
                 )
         for name in (CATALOG, "assets/catalog/product-pricing.json", "photos-data.js"):
             shutil.copyfile(ROOT / name, self.root / name)
+        shutil.copyfile(ROOT / "robots.txt", self.root / "robots.txt")
+        (self.root / "feeds/google-merchant.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">'
+            "<channel><item>"
+            "<g:link>https://photos-by-elie.com/photo.html?id=fixture&amp;option=jpg-6mp</g:link>"
+            "</item></channel></rss>\n"
+        )
         (self.root / "site.webmanifest").write_text('{"icons": []}')
         (self.root / "assets/campaigns/index.json").write_text('{"campaigns": []}')
         (self.root / "VERSION").write_text("241.0\n")
@@ -414,6 +435,159 @@ if (args.includes('--output')) {
         self.assertIsNone(local_reference("index.html", "https://example.com/photo.jpg"))
         with self.assertRaisesRegex(ValueError, "escapes"):
             local_reference("index.html", "../private.json")
+
+    def test_robots_txt_rfc9309_blocks_disallowed_resources_on_indexable_pages(self) -> None:
+        rules = parse_robots_wildcard_rules(
+            "\n".join(
+                [
+                    "User-agent: Googlebot",
+                    "Disallow: /only-googlebot/",
+                    "",
+                    "User-agent: *",
+                    "Allow: /",
+                    "Disallow: /landing-concept/index.html # legacy page",
+                    "Disallow: /assets/",
+                    "Allow: /assets/",
+                    "Disallow: /socials/",
+                    "Allow: /socials/Pinterest/",
+                ]
+            )
+        )
+        self.assertTrue(robots_allows(rules, "/landing-concept/landing.css?v=321.13"))
+        self.assertFalse(robots_allows(rules, "/landing-concept/index.html"))
+        self.assertTrue(robots_allows(rules, "/assets/branding/logo.png"))
+        self.assertFalse(robots_allows(rules, "/socials/Instagram/post.jpg"))
+        self.assertTrue(robots_allows(rules, "/socials/Pinterest/pin.jpg"))
+        self.assertTrue(robots_allows(rules, "/only-googlebot/page.html"))
+
+        # Navigation links to disallowed pages and resources on noindex pages do not block builds.
+        index = self.root / "index.html"
+        original_index = index.read_text()
+        index.write_text(
+            original_index.replace("<body>", '<body><a href="/basket.html?v=241.0">Basket</a>')
+        )
+        (self.root / "robots.txt").write_text(
+            "User-agent: *\nAllow: /\nDisallow: /basket.html\nDisallow: /basket.js\n"
+        )
+        basket = self.root / "basket.html"
+        basket.write_text(
+            '<meta name="robots" content="noindex">'
+            + basket.read_text().replace("<body>", '<script src="/basket.js?v=241.0"></script><body>')
+        )
+        self.build()
+
+        # Indexable page resources (<link stylesheet>, <script src>, <img src>, srcset, poster) fail if disallowed.
+        disallowed_cases = [
+            (
+                "Disallow: /landing-concept/\n",
+                '<link rel="stylesheet" href="/landing-concept/landing.css?v=241.0">',
+            ),
+            (
+                "Disallow: /landing-concept/\n",
+                '<script src="/landing-concept/landing.js?v=241.0"></script>',
+            ),
+            (
+                "Disallow: /socials/\n",
+                '<img src="/socials/Pinterest/2026-05-15/valencia-aquarium/images-square/01-img-1567-8286aafbcb-square.jpg">',
+            ),
+            (
+                "Disallow: /socials/\n",
+                '<img srcset="/socials/Pinterest/2026-05-15/valencia-aquarium/images-square/01-img-1567-8286aafbcb-square.jpg 1x">',
+            ),
+            (
+                "Disallow: /landing-concept/assets/\n",
+                '<video poster="/landing-concept/assets/pano-ronda.jpg"></video>',
+            ),
+        ]
+        for extra_rule, tag in disallowed_cases:
+            with self.subTest(tag=tag):
+                (self.root / "robots.txt").write_text(f"User-agent: *\nAllow: /\n{extra_rule}")
+                index.write_text(original_index.replace("<body>", f"{tag}<body>"))
+                with self.assertRaisesRegex(ValueError, "robots\\.txt disallows required resource"):
+                    prepare(self.root, self.output, replace=True)
+
+    def test_merchant_feed_link_validation(self) -> None:
+        seo = self.seo_fixture()
+        feed = self.root / "feeds/google-merchant.xml"
+        feed.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">'
+            "<channel><item>"
+            "<g:link>https://photos-by-elie.com/photo--eligible-photo.html?option=jpg-6mp</g:link>"
+            "</item></channel></rss>\n"
+        )
+        prepare(self.root, self.output, seo_root=seo)
+        validate_package(self.root, self.output, seo_root=seo)
+
+        bad_links = [
+            "https://photos-by-elie.com/photo--missing-photo.html?option=jpg-6mp",
+            "http://photos-by-elie.com/photo.html?option=jpg-6mp",
+            "https://example.com/photo--eligible-photo.html?option=jpg-6mp",
+            "https://photos-by-elie.com/photo.html#fragment",
+        ]
+        for bad_link in bad_links:
+            with self.subTest(bad_link=bad_link):
+                feed.write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">'
+                    f"<channel><item><g:link>{bad_link}</g:link></item></channel></rss>\n"
+                )
+                with self.assertRaisesRegex(ValueError, "Google Merchant feed link"):
+                    prepare(self.root, self.output, seo_root=seo, replace=True)
+
+        feed.write_text("<rss><unclosed></rss>")
+        with self.assertRaisesRegex(ValueError, "invalid Google Merchant feed XML"):
+            prepare(self.root, self.output, seo_root=seo, replace=True)
+
+    def test_staged_merchant_feed_env_and_explicit_override(self) -> None:
+        seo = self.seo_fixture()
+        tracked_feed = self.root / "feeds/google-merchant.xml"
+        tracked_xml = tracked_feed.read_text()
+        override_feed = Path(self.temp.name) / "override-merchant.xml"
+        override_feed.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">'
+            "<channel><item>"
+            "<g:link>https://photos-by-elie.com/photo--eligible-photo.html?option=jpg-6mp</g:link>"
+            "</item></channel></rss>\n"
+        )
+        prepare(self.root, self.output, seo_root=seo, merchant_feed=override_feed)
+        validate_package(self.root, self.output, seo_root=seo, merchant_feed=override_feed)
+        self.assertEqual(
+            (self.output / "site/feeds/google-merchant.xml").read_text(),
+            override_feed.read_text(),
+        )
+        self.assertEqual(tracked_feed.read_text(), tracked_xml)
+
+        feed_generator = self.root / "scripts/build_google_merchant_feed.mjs"
+        feed_generator.write_text("""
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+const output = args[args.indexOf('--output') + 1];
+fs.mkdirSync(path.dirname(output), { recursive: true });
+fs.writeFileSync(output, '<?xml version="1.0" encoding="UTF-8"?>\\n<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0"><channel><item><g:link>https://photos-by-elie.com/photo--eligible-photo.html?option=jpg-6mp</g:link></item></channel></rss>\\n');
+""")
+        visible_file = Path(self.temp.name) / "visible.json"
+        visible_file.write_text('{"visibleMediaIds": ["eligible-photo"]}')
+        with patch.dict(os.environ, {"PHOTOSBYELIE_VISIBLE_IDS_FILE": str(visible_file)}):
+            prepare(self.root, self.output, seo_root=seo, replace=True)
+            validate_package(self.root, self.output, seo_root=seo)
+            staged = self.root / "tmp/public-feeds/google-merchant.xml"
+            self.assertTrue(staged.is_file())
+            self.assertEqual(
+                (self.output / "site/feeds/google-merchant.xml").read_text(),
+                staged.read_text(),
+            )
+            self.assertEqual(tracked_feed.read_text(), tracked_xml)
+
+        # Without PHOTOSBYELIE_VISIBLE_IDS_FILE, source_files uses the tracked feed, not tmp/public-feeds.
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PHOTOSBYELIE_VISIBLE_IDS_FILE", None)
+            self.assertEqual(
+                source_files(self.root, seo)["feeds/google-merchant.xml"],
+                (self.root / "feeds/google-merchant.xml").resolve(),
+            )
 
 
 if __name__ == "__main__":

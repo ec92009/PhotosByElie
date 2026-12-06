@@ -42,18 +42,18 @@ function cloneCollectionsWithOmissions(collections, omittedIds) {
   );
 }
 
-test("repository Worker checkout catalog matches all 6,407 public SQLite media items", async () => {
+test("repository Worker checkout catalog matches all 6,284 public SQLite media items", async () => {
   const summary = await checkWorkerCatalogParity(repoRoot);
   assert.equal(summary.ok, true);
-  assert.equal(summary.sqliteNonRetiredMedia, 6407);
-  assert.equal(summary.workerMedia, 6407);
+  assert.equal(summary.sqliteNonRetiredMedia, 6284);
+  assert.equal(summary.workerMedia, 6284);
 
   const workerIds = new Set(
     Object.values(liveWorkerCatalog.collections || {}).flatMap((collection) =>
       (collection.photos || []).map((photo) => photo.id),
     ),
   );
-  assert.equal(workerIds.size, 6407);
+  assert.equal(workerIds.size, 6284);
   assert.equal(workerIds.has("0mx6nbk-c474812571-edbc4cdbc6d92b0e83d5c5089"), true);
 });
 

@@ -33,7 +33,8 @@ not require an application version bump or a separate runtime release.
 
 ## Version
 
-- Current visible version: `v340.0`
+- Current visible version: `v340.1`
+- `v340.1` unifies `main` (`v340.0`) with `release/backstage` (`v331.3`), removes tracked private/Real Estate context manifests from Git (`PBE-237`) and adds the 26 remaining Pixabay guitar tracks (`66` total), deploys approved catalog `rev 3917` (`6,284` items, `PBE-231`) with synced Worker and sidecar projections, and hosts the Cádiz (`PBE-211`) and San Diego (`PBE-212`) YouTube campaigns and portrait videos.
 - `v340.0` packages the audit remediation rollout (`PBE-232`–`PBE-236`): syncs the Worker checkout catalog with an automated SQLite parity gate, unblocks `robots.txt` homepage assets and builds a clean Google Merchant feed, gates purchase lookups behind verified sessions with a D1 order-email index and auth rate limiting, gates Real Estate manifests and `/media/expo/` previews behind authenticated session and HMAC capabilities, and aligns refund terms, newsletter deletion instructions, and `orders@photos-by-elie.com` support contacts.
 - `v321.13` unifies `main` (`property-photography.html`, bounded gallery window, canonical `robots.txt` + 197-URL `sitemap.xml`, `.wst/site.json`) with the reconciled `v321.12` Worker & storefront release (WST PBE-225 funnel producer, paid refund settlement serialization, System theme & customer recovery, parallel `GET /lifecycle/visible` startup, and single-query Worker media authorization).
 - `v314.1` speeds up storefront startup and gallery loading by replacing synchronous catalog XHR with async `fetch`, overlapping SQLite catalog download with a single CORS-simple `GET /lifecycle/visible` authority check (with `POST /lifecycle/visibility` fallback and single-ID checks on `photo.html`), prioritizing the first six gallery thumbnails (`fetchpriority="high"`), and preconnecting to the auth and media Worker origins.

@@ -40,7 +40,7 @@ const manifestMusicKeys = () => {
 
 test("non-revocable public allowlist exactly matches intentional music manifests", () => {
   assert.deepEqual(NON_REVOCABLE_PUBLIC_ASSET_KEYS, ["hidden-blacklist.json", ...manifestMusicKeys()].sort());
-  assert.equal(NON_REVOCABLE_PUBLIC_ASSET_KEYS.length, 71);
+  assert.equal(NON_REVOCABLE_PUBLIC_ASSET_KEYS.length, 97);
 });
 
 test("unknown and path-confused music keys are not allowlisted", () => {

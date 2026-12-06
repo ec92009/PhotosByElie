@@ -1,6 +1,6 @@
 // Generated bootstrap: loads the plain SQLite catalog.
 (() => {
-  const catalogGeneration = Object.freeze({"schemaVersion":1,"path":"./assets/catalog/photosbyelie.sqlite","bytes":5332992,"sha256":"55ecbc194c553616586039b303e8abc8a64acb1589ee1b10a1a3328b3f0177ae","pricing":{"path":"./assets/catalog/product-pricing.json","bytes":30726,"sha256":"4ffa3c68fc2666a5d8fb4bb317777ca0040fdc0979c572b2754006254460897f"}});
+  const catalogGeneration = Object.freeze({"schemaVersion":1,"path":"./assets/catalog/photosbyelie.sqlite","bytes":4816896,"sha256":"ccbe6b78377d090336dd7d8bbe55b24786bb0d053e733e18d24d54dc5eb6d518","pricing":{"path":"./assets/catalog/product-pricing.json","bytes":30726,"sha256":"4ffa3c68fc2666a5d8fb4bb317777ca0040fdc0979c572b2754006254460897f"}});
   Object.freeze(catalogGeneration.pricing);
   window.photosByElieCatalogGeneration = catalogGeneration;
   // Capture once: currentScript is null after an asynchronous boundary.

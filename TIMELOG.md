@@ -6,6 +6,8 @@ Tracking rule: See `docs/sops/TIMELOG_SOP.md`.
 
 Started tracking: 2026-05-22 06:55 CEST
 
+Last updated: 2026-12-06 22:42 CET
+
 Clock state: running
 
 ## Sessions
@@ -793,23 +795,256 @@ Clock state: running
 | 2026-08-29 | 11:25 CEST | 11:27 CEST | 0:02 | Confirmed automatic update checking and removal of the manual button while aligning operator documentation with accepted behavior; background documentation, tests, and ticket work excluded. |
 | 2026-08-29 | 12:24 CEST | 12:25 CEST | 0:01 | Authorized direct build 259 installation and accepted installed Gallery Quick Look navigation with automatic selection reveal; background installation, UI probing, and ticket updates excluded. |
 | 2026-08-31 | 22:13 CEST | 22:14 CEST | 0:01 | Authorized coding the local-only Waste Basket Delete Selected repair; background implementation, tests, build, and release work excluded. |
-| 2026-09-06 | 22:08 CEST | 22:16 CEST | 0:02 | Refined the landing wall-art environment against the supplied reference, tightened the chair crop, and verified the usage-guide release candidate; background image generation and test runtime excluded. |
-| 2026-09-06 | 22:26 CEST | 22:28 CEST | 0:01 | Refined the usage-guide labels and search sentence across the three site languages; background test and release runtime excluded. |
-| 2026-09-06 | 22:37 CEST | 22:51 CEST | 0:04 | Refined the usage-guide separation and hero CTA sizing, and reviewed the social-campaign directory direction; background implementation and test runtime excluded. |
-| 2026-09-06 | 23:09 CEST | 23:11 CEST | 0:01 | Folded the social-campaign route into the expandable country picker after the pill-width review; background tests and release runtime excluded. |
-| 2026-09-06 | 23:27 CEST | 23:28 CEST | 0:01 | Simplified campaign header navigation by removing the duplicate archive route from the social view and flattening the route trail; background tests and release runtime excluded. |
-| 2026-09-11 | 10:37 CEST | 10:52 CEST | 0:01 | Directed the PBE-203 All campaigns repair: vertical public YouTube Shorts and exact four-photo still collages; background implementation, test, and release runtime excluded. |
-| 2026-09-11 | 10:59 CEST | 11:01 CEST | 0:01 | Clarified that YouTube cards belong only in All campaigns; campaign details open their still-photo collections; background implementation, test, and release runtime excluded. |
+| 2026-08-31 | 22:39 CEST | 22:40 CEST | 0:01 | Authorized all updates and bug fixes needed to complete the photo-loading backlog; background implementation, release, installation, and upload runtime excluded. |
+| 2026-09-01 | 11:13 CEST | 11:16 CEST | 0:03 | Reviewed the catalog Publishing stage and reported the duplicate IMG_5014 cards that exposed an exact Photos identity alias; background diagnosis, implementation, tests, and release work excluded. |
+| 2026-09-01 | 11:33 CEST | 11:34 CEST | 0:01 | Approved build 293 installation; installed acceptance confirmed one canonical IMG_5014 result and an empty approved upload queue. Background installation and UI verification excluded. |
+| 2026-09-01 | 21:35 CEST | 21:36 CEST | 0:01 | Reported the Gallery beachball after a filtered search; background diagnosis, implementation, testing, release, publication, installation, and acceptance runtime excluded. |
+| 2026-09-01 | 22:14 CEST | 22:17 CEST | 0:03 | Verified the 500-photo Select All ceiling against the 546-photo France gallery and created PBE-178 to raise or remove the arbitrary selection limit; background API and browser runtime excluded. |
+| 2026-09-01 | 22:30 CEST | 22:31 CEST | 0:01 | Clarified PBE-179's symmetric rear/forward controls, 192-card rolling window, and durable Gallery-position contract; background implementation and tests excluded. |
+| 2026-09-01 | 22:59 CEST | 22:59 CEST | 0:00 | Paused at a safe checkpoint before network loss; committed work was pushed and no process remained in flight. |
+| 2026-09-02 | 00:00 CEST | 00:01 CEST | 0:01 | Resumed PBE-179 and authorized completion of its versioned static-site and account-profile Worker release; background deployment and verification runtime excluded. |
+| 2026-09-02 | 06:37 CEST | 06:38 CEST | 0:01 | Invoked the PBE/PBB GSA backlog loop and reviewed its initial gate; background repository, test, browser, and ticket API work excluded. |
+| 2026-09-02 | 07:20 CEST | 07:21 CEST | 0:01 | Requested removal of the obsolete bottom-left camera badge after video support was dropped; background implementation, tests, browser verification, and ticket updates excluded. |
+| 2026-09-02 | 08:48 CEST | 08:49 CEST | 0:01 | Approved PBE-125 catalog reconciliation plus the PBE-152 and PBE-178 versioned public release; background implementation, tests, deployment, browser verification, and ticket updates excluded. |
+| 2026-09-02 | 09:13 CEST | 09:15 CEST | 0:02 | Froze the deferred Curie and David parity tickets until explicitly revived; background ticket API and audit work excluded. |
+| 2026-09-02 | 09:17 CEST | 09:18 CEST | 0:01 | Reported that expanding the Backstage navigation sidebar left the Gallery workspace clipped instead of resizing; background reproduction, implementation, and tests excluded. |
+| 2026-09-02 | 09:34 CEST | 09:35 CEST | 0:01 | Set PBB as an owner-only personal app with compile, replacement install, launch, and changed-behavior verification after coding while keeping PBE production-gated; background build, installation, and verification runtime excluded. |
+| 2026-09-02 | 12:54 CEST | 12:55 CEST | 0:01 | Confirmed the durable straight-line PBB ticket cycle and requested the next ticket after installed acceptance; background SOP, ticket, build, installation, and verification work excluded. |
+| 2026-09-02 | 18:11 CEST | 18:12 CEST | 0:01 | Asked for the safest Lightroom Classic redevelopment path for RAW photos already represented in Apple Photos and PBE; background architecture inspection excluded. |
+| 2026-09-02 | 18:13 CEST | 18:14 CEST | 0:01 | Proposed an Edit in Lightroom Classic round trip between Backstage Review and Upload, preserving the original Apple Photos identity; background architecture inspection excluded. |
+| 2026-09-02 | 18:39 CEST | 18:40 CEST | 0:01 | Chose Apple Photos and Backstage for library culling and catalog state, with Lightroom Classic limited to selected-photo development jobs; background workflow documentation excluded. |
+| 2026-09-02 | 18:42 CEST | 18:43 CEST | 0:01 | Limited multi-photo Lightroom handoffs to panorama and composite creation, distinguishing derived outputs from single-photo replacement versions; background workflow documentation excluded. |
+| 2026-09-02 | 18:44 CEST | 18:45 CEST | 0:01 | Generalized the proposed Lightroom round trip into editor-neutral Edit with and Create with workflows supporting PaintShop Pro and other configured editors; background workflow documentation excluded. |
+| 2026-09-02 | 18:47 CEST | 18:49 CEST | 0:02 | Authorized PBB-158 and confirmed the installed Review workflow for editor-neutral single-photo redevelopment and multi-photo panorama/composite creation; background implementation, tests, build, signing, installation, and UI probing excluded. |
+| 2026-09-04 | 20:33 CEST | 20:34 CEST | 0:01 | Resumed the PBE GSA loop and confirmed completion of PBE-181's isolated source-fix checkpoint while preserving the production deployment, Stripe verification, and paid-order recovery gates; background tests, packaging, Git, and ticket API runtime excluded. |
+| 2026-09-04 | 23:54 CEST | 23:55 CEST | 0:01 | Requested the audit phase only of the PhotosByElie GSA loop; background source inspection, tests, tracker updates, and reporting excluded. |
 
-| 2026-09-13 | 16:00 CEST | 16:01 CEST | 0:01 | Directed the PBE-205 All campaigns link correction to matching wide YouTube videos while retaining portrait previews and still-photo details; background implementation, checks and release time excluded. |
+| 2026-09-05 | 09:21 CEST | 09:24 CEST | 0:03 | Authorized the full GSA loop, accepted PBB-60, approved PBE-184 main publication and shared-source sync, and requested a prospect email check; autonomous implementation and waiting excluded. |
 
-| 2026-09-13 | 16:14 CEST | 16:15 CEST | 0:01 | Requested the missing Sintra and Les Invalides daily campaign integrations; background reconciliation, tests and release excluded. |
+| 2026-09-05 | 09:38 CEST | 09:39 CEST | 0:01 | Reaffirmed personal PBB build, install, safe replacement launch, and autonomous verification without repeated owner acceptance prompts; background work excluded. |
 
-| 2026-09-19 | 19:17 CEST | 19:17 CEST | 0:00 | Delegated Albi campaign hosting and publication; independent validation and deployment excluded from active human collaboration. |
+| 2026-09-05 | 09:40 CEST | 09:41 CEST | 0:01 | Resumed GSA for PBE and PBB with marketing and PBM excluded; autonomous work excluded. |
 
-| 2026-10-03 | 05:30 CEST | 05:31 CEST | 0:01 | Directed the Valencia daily campaign completion; independent investigation, implementation, testing and release excluded. |
+| 2026-09-05 | 09:47 CEST | 09:48 CEST | 0:01 | Approved PBE-185 documentation merge, automatic Pages publication and Backstage documentation sync; background checks and gate waiting excluded. |
+
+| 2026-09-05 | 09:55 CEST | 09:57 CEST | 0:02 | Reviewed helper-job examples and authorized PBB-170 cleanup under Backstage authority; autonomous coding, testing and installation excluded. |
+
+| 2026-09-05 | 11:48 CEST | 11:49 CEST | 0:01 | Requested PBM-only marketing GSA; autonomous preparation and gate waiting excluded. |
+
+| 2026-09-05 | 11:49 CEST | 12:13 CEST | 0:07 | Reviewed controlled sender tests and DNS correction, selected hotel images, and requested browser/English review; conservative active-exchange estimate, background work and idle waits excluded. |
+
+| 2026-09-05 | 12:14 CEST | 12:33 CEST | 0:04 | Approved shoot availability, portfolio examples and starting prices; directed Spanish prospect copy and reviewed a private email test. Conservative active-exchange estimate; background work and idle waits excluded. |
+
+| 2026-09-05 | 12:34 CEST | 12:39 CEST | 0:03 | Reviewed email image size, two-column/mobile layout and authorized five unsent hotel drafts; conservative active-exchange estimate, background work excluded. |
+
+| 2026-09-05 | 12:44 CEST | 12:48 CEST | 0:02 | Reviewed hotel recipient coverage, clarified draft release and explicitly approved the five prepared sends; background address research and execution excluded. |
+
+| 2026-09-05 | 14:41 CEST | 14:42 CEST | 0:01 | Requested moving PBM work into a standalone Marketing repository with a private remote; one-minute direction estimate, autonomous migration and verification excluded. |
+
+| 2026-09-05 | 17:41 CEST | 17:42 CEST | 0:01 | Requested repository Codex Security scan; direction estimate only, autonomous analysis excluded. |
+
+| 2026-09-05 | 17:53 CEST | 17:54 CEST | 0:01 | Requested YouTrack remediation tickets for six security findings; direction estimate only, autonomous ticket preparation and verification excluded. |
+
+| 2026-09-05 | 17:58 CEST | 17:59 CEST | 0:01 | Requested GSA on PBE/PBB; conservative direction estimate, autonomous security fix and testing excluded. |
+
+| 2026-09-06 | 09:11 CEST | 09:12 CEST | 0:01 | Requested explanation of GitHub PR 13; conservative collaboration estimate, autonomous inspection excluded. |
+
+| 2026-09-06 | 10:49 CEST | 10:50 CEST | 0:01 | Approved PBE monitoring activation; conservative direction estimate only, autonomous implementation and deployment excluded. |
+
+| 2026-09-06 | 16:10 CEST | 16:11 CEST | 0:01 | Requested completion of PBE-198 permanent campaign directory; direction estimate only, autonomous implementation excluded. |
+
+| 2026-09-06 | 23:41 CEST | 23:57 CEST | 0:05 | Reviewed YouTube channel reuse, vertical format, English copy and collection CTA; conservative message-based estimate, background rendering and idle time excluded. |
+
+| 2026-09-07 | 00:05 CEST | 00:10 CEST | 0:03 | Requested and reviewed the six-photo, 15-second English Short variant with Ken Burns movement; conservative message-based estimate, background rendering and idle time excluded. |
+
+| 2026-09-07 | 00:11 CEST | 00:13 CEST | 0:02 | Requested full-frame landscape treatment, livelier Ken Burns movement and short transitions; reviewed the revised private preview. Background rendering and idle time excluded. |
+| 2026-09-07 | 00:22 CEST | 00:40 CEST | 0:05 | Directed the 12-photo, 30-second YouTube previews to use private R2 originals, added the Spanish Pixabay track credit, and requested the matching standard-format render; background R2 downloads, rendering, and idle time excluded. |
+
+| 2026-09-07 | 10:11 CEST | 10:13 CEST | 0:04 | Reviewed face privacy, selected 720p outputs, made portrait the primary PBE social-posting asset, set the website CTA, and clarified that videos are promotional only while stills remain saleable; background rendering and verification excluded. |
+
+| 2026-09-07 | 10:26 CEST | 10:27 CEST | 0:01 | Approved creation of a separate MP4 hosting ticket and private-first YouTube upload for the approved portrait/landscape pair; upload and verification time excluded. |
+
+| 2026-09-07 | 10:41 CEST | 11:04 CEST | 0:04 | Reviewed the shaky 30-second YouTube renders, requested steadier motion, confirmed 30 fps, and requested subject copy plus clickable website links; rendering, upload and verification time excluded. |
+
+| 2026-09-07 | 11:04 CEST | 11:09 CEST | 0:05 | Rendered and reviewed static no-Ken-Burns portrait and landscape replacements, uploaded both as Private YouTube reviews, and refreshed PBM-16/docs with hashes and IDs; encoding and browser wait time excluded. |
+
+| 2026-09-07 | 13:50 CEST | 14:02 CEST | 0:03 | Reviewed all 24 source frames one at a time, caught and corrected EXIF orientation in the contrast review, approved stronger text contrast, and rendered and checked the new 720p pair; encoding time excluded. |
+
+| 2026-09-07 | 14:12 CEST | 14:14 CEST | 0:01 | Confirmed that an off-LAN phone preview needs the Private YouTube watch URLs; verified the replacement pair and held old-version deletion for the action-time confirmation gate. Background upload verification excluded. |
+
+| 2026-09-07 | 14:25 CEST | 14:29 CEST | 0:04 | Made the current YouTube portrait and landscape replacements Public, permanently deleted only the two superseded private uploads, and verified the clickable channel-profile CTA; YouTube direct external-link verification remains owner-gated. Background browser waits excluded. |
+
+| 2026-09-07 | 17:03 CEST | 17:04 CEST | 0:01 | Confirmed the approximately 40-second landscape replacement, QR end card and public cleanup; background render, upload, deletion, and documentation time excluded. |
+
+| 2026-09-07 | 17:10 CEST | 17:11 CEST | 0:01 | Requested the 1080p landscape replacement with a separated animated Like/Subscribe callout and half-size QR card; background rendering, upload and verification excluded. |
+
+| 2026-09-07 | 17:30 CEST | 17:31 CEST | 0:01 | Requested five reusable video skills covering Shorts, widescreen, daily pairs, weekly subject interviews and propagation to socials/PBE; background authoring and validation excluded. |
+
+| 2026-09-07 | 17:55 CEST | 17:57 CEST | 0:02 | Owner requested weekly-to-daily video automation, specified roughly 30 minutes planning, and requested a live 15-subject planning test; background setup and R2 checks excluded. |
+
+| 2026-09-07 | 17:57 CEST | 18:00 CEST | 0:02 | Selected seven subjects from the planning shortlist; recorded the selection and held the week plan for a start-date decision; background state and receipt updates excluded. |
+
+| 2026-09-07 | 18:00 CEST | 18:04 CEST | 0:02 | Set the selected weekly plan to start today, dated seven preparation jobs through 13 September, and recorded the next checkpoint; background documentation and ticket receipt updates excluded. |
+
+| 2026-09-07 | 18:04 CEST | 18:12 CEST | 0:03 | Clarified the scheduler boundary, added the daily local project cron alongside the weekly Codex heartbeat, and verified that launchd is not used; background setup and receipt checks excluded. |
+
+| 2026-09-07 | 18:22 CEST | 18:34 CEST | 0:03 | Reworked planning into an on-demand seven-subject FIFO queue, set the low-depth Telegram warning path, removed the planning heartbeat, and confirmed the daily cron boundary; implementation, tests, and ticket updates excluded. |
+
+| 2026-09-07 | 18:43 CEST | 18:45 CEST | 0:02 | Activated the authorized Telegram notifier chat and verified a low-queue warning with a temporary two-subject test queue; production queue unchanged. |
+
+| 2026-09-07 | 18:47 CEST | 18:58 CEST | 0:11 | Ran the Benalmádena propagation preflight, fresh-read PBM-16, verified the public YouTube pair and PBE campaign shell, recorded social/PBE blockers, and cleaned up the temporary logged-out Facebook tab; network and browser wait time excluded. |
+
+| 2026-09-07 | 18:58 CEST | 19:06 CEST | 0:08 | Confirmed Facebook native MP4/Reels support, corrected the propagation receipt to distinguish Facebook’s local-upload path from the still-pending PBE hosting path, and validated the amended ledger; documentation and web lookup time excluded. |
+
+| 2026-09-07 | 19:06 CEST | 19:09 CEST | 0:03 | Reused and freshly verified the existing eight-image Benalmádena Facebook Page post, checked all eight public preview ranges, and recorded the still fallback as complete without creating a duplicate. |
+
+| 2026-09-07 | 19:10 CEST | 19:10 CEST | 0:01 | Owner selected Facebook video including Reels; background upload, verification and record correction excluded. |
+
+| 2026-09-07 | 20:21 CEST | 20:21 CEST | 0:01 | Owner requested Facebook closeout; background queue receipt and workflow documentation excluded. |
+
+| 2026-09-08 | 23:19 CEST | 23:25 CEST | 0:05 | Reviewed and approved the remaining weekly culling sheets for Les Invalides and San Diego, linking all approved manifests into the FIFO queue; image retrieval and collage generation excluded. |
+
+| 2026-09-09 | 16:25 CEST | 16:26 CEST | 0:01 | Requested a PBE ticket or direct implementation for YouTube campaign propagation and reaffirmed that routine reversible publication needs no additional approval gate; autonomous implementation, deployment, and verification excluded. |
+
+| 2026-09-15 | 08:20 CEST | 08:21 CEST | 0:01 | Reported 13 missing Backstage AI proposals and requested recovery; autonomous diagnosis, generation, and verification excluded. |
+
+| 2026-09-15 | 08:33 CEST | 08:34 CEST | 0:01 | Asked why Picked plus Proposal Available showed no Review photos; clarified filtered results versus global proposal availability. |
+
+| 2026-09-15 | 08:44 CEST | 09:04 CEST | 0:03 | Reported database lock contention, requested Uploads Space Quick Look with arrows, and clarified keyboard-only parity across photo surfaces with Computer Use verification; autonomous development and testing excluded. |
+
+| 2026-09-19 | 21:35 CEST | 21:41 CEST | 0:01 | Diagnosed Backstage fixture reads blocked by the Xcode license, recovered two pending read requests, and opened Xcode for user review; autonomous diagnosis excluded. |
+
+| 2026-09-19 | 21:43 CEST | 21:47 CEST | 0:01 | Reported the follow-up fixture database error; verified Xcode Python recovery, reloaded the fixture tree, and resumed the pending contract read; background work excluded. |
+
+| 2026-09-19 | 21:53 CEST | 21:57 CEST | 0:01 | Reported missing RE Marketing Review photos and unexpected AI badge; verified 158 undecided candidates, preserved photo states, and added scoped-count evidence to PBB-181; background investigation excluded. |
+
+| 2026-09-19 | 21:58 CEST | 22:15 CEST | 0:03 | Clarified global approval and upload eligibility, reported the missing visual draft, and requested per-photo Before / After with a sliding overlay and a new build; autonomous implementation, compilation and verification excluded. |
+
+| 2026-09-19 | 22:28 CEST | 22:28 CEST | 0:01 | Clarified why an after image is absent: visual requests are stored but production image generation is not connected; background closeout excluded. |
+
+| 2026-09-19 | 22:30 CEST | 22:30 CEST | 0:01 | Checked production visual generator ownership and created PBB-184 for the missing real-image generation step; no worker dispatched or generation started. |
+
+| 2026-09-19 | 22:31 CEST | 22:31 CEST | 0:01 | Authorized immediate implementation of PBB-184 production visual generation, including installed-app verification; autonomous development and provider checks excluded. |
+
+| 2026-09-19 | 23:09 CEST | 23:09 CEST | 0:01 | Requested a safe pause before losing Wi-Fi. Generated after image is saved and code pushed; final build/install and ticket closeout remain pending. Clock paused. |
+
+| 2026-09-20 | 10:25 CEST | 10:25 CEST | 0:01 | Resumed PBB-184 generator installation and verification after the safe pause; background build and testing excluded. |
+
+| 2026-09-20 | 10:30 CEST | 10:30 CEST | 0:01 | Reported the remaining phantom Review proposal count and requested correction; implementation and verification excluded. |
+
+| 2026-09-20 | 10:45 CEST | 11:01 CEST | 0:03 | Reported Uploads using Before images and 156 missing Review photos, chose original resolution, and identified comparison controls on photos without After drafts; three active exchanges counted, background investigation excluded. |
+
+| 2026-09-20 | 11:07 CEST | 11:07 CEST | 0:01 | Explicitly chose upscaled AI After images after reviewing the native generator resolution limit; background implementation, build and installed checks excluded. |
+
+| 2026-09-22 | 18:08 CEST | 18:08 CEST | 0:01 | Reviewed current Backstage build, picked Review counts and the two approved edited upload sources; background verification excluded. |
+
+| 2026-09-22 | 18:16 CEST | 18:16 CEST | 0:01 | Clarified why checked Approved still includes uploaded photos under the existing inclusive Review filter semantics; background source inspection excluded. |
+
+| 2026-09-22 | 18:18 CEST | 18:20 CEST | 0:01 | Chose separate approved-awaiting-upload and completed-upload Review filters and requested implementation; background coding, tests and build excluded. |
+
+| 2026-09-22 | 18:44 CEST | 18:44 CEST | 0:01 | Specified immediate Perform AI, automatic all-reason coverage, retained instructions and full RE visual repair; ticketed as PBB-187. |
+
+| 2026-09-22 | 18:46 CEST | 18:46 CEST | 0:01 | Clarified that instant AI removes the entire deferred AI interface; updated PBB-187 acceptance criteria. |
+
+| 2026-09-22 | 18:50 CEST | 19:35 CEST | 0:02 | Corrected Hidden filter precedence and authorized its fix plus immediate AI implementation (PBB-187); two brief interventions counted, idle gap and background work excluded. |
+
+| 2026-09-22 | 20:00 CEST | 20:06 CEST | 0:02 | Clarified Approved filter precedence and simplified AI approval/rejection; two brief user interventions, background development excluded. |
+
+| 2026-09-22 | 20:19 CEST | 20:21 CEST | 0:01 | Reported trapped comparison dialog after CU release; recovered idle app and clarified the missing Close action. Background fix/build excluded. |
+
+| 2026-09-22 | 20:27 CEST | 20:28 CEST | 0:01 | Reported Gallery preview degradation after Hide; active clarification only, background investigation/build excluded. |
+
+| 2026-09-22 | 20:40 CEST | 20:43 CEST | 0:02 | Reported Command-A then H failure and confirmed manual grid focus resolves it; active diagnosis exchange only, background implementation excluded. |
+
+| 2026-09-22 | 20:51 CEST | 20:52 CEST | 0:01 | Asked how existing Review photos became approved; active clarification only, read-only audit time excluded. |
+
+| 2026-09-22 | 20:52 CEST | 21:28 CEST | 0:02 | Approved fixture-specific editorial approval, separate After/metadata/upload editions, and Expo-exclusive Give Back; brief direction exchanges only, autonomous engineering excluded. |
+
+| 2026-09-22 | 22:25 CEST | 22:26 CEST | 0:01 | Requested processed and remaining counts during the active 63-photo AI batch; background investigation, tests and build excluded. |
+
+| 2026-09-22 | 22:42 CEST | 22:49 CEST | 0:05 | Explained inclusive Review filters, diagnosed completed-batch approval locking, and agreed per-photo approval plus a multi-photo AI progress report; five brief exchanges only, background engineering excluded. |
+
+| 2026-09-22 | 23:03 CEST | 23:04 CEST | 0:01 | Reported slow Review approval enablement and disappearing previews; brief bug-report exchange only, background implementation excluded. |
+
+| 2026-09-22 | 23:20 CEST | 23:22 CEST | 0:02 | Reported unavailable Approve and Before/After controls; clarified failed After generation and recovery behavior. Background coding excluded. |
+
+| 2026-09-22 | 23:33 CEST | 23:34 CEST | 0:01 | Explained failed After queue timeouts, current metadata approval coupling, and targeted retry behavior. |
+
+| 2026-09-22 | 23:35 CEST | 23:38 CEST | 0:01 | Clarified that Retry After repeats the same image model and quality despite incrementing recorded ladder metadata; background source inspection excluded. |
+
+| 2026-09-22 | 23:40 CEST | 23:41 CEST | 0:01 | Agreed bounded parallel After generation and removal of queue-wait expiry; autonomous implementation and release time excluded. |
+
+| 2026-09-23 | 00:36 CEST | 00:37 CEST | 0:01 | Reported missing Gallery previews; traced exact cloud identity qualification. Autonomous diagnosis, implementation and release excluded. |
+
+| 2026-09-24 | 17:16 CEST | 17:17 CEST | 0:01 | Requested stock-agency performance status; reviewed live Adobe and Shutterstock portfolio, earnings and batch outcomes. Background checks excluded. |
+
+| 2026-09-24 | 17:21 CEST | 17:21 CEST | 0:01 | Explained Shutterstock data licensing, contributor compensation and eligibility versus sales. |
+
+| 2026-09-24 | 17:23 CEST | 17:23 CEST | 0:01 | Authorized Shutterstock image data licensing if disabled; verified image and video data licensing already enabled, with no account change needed. |
+
+| 2026-09-24 | 17:29 CEST | 17:29 CEST | 0:01 | Authorized daily 40-photo submissions to both stock agencies; configured recurring upload task and provider-limit stop conditions. Background setup excluded. |
+
+| 2026-09-24 | 18:24 CEST | 18:26 CEST | 0:01 | Confirmed Adobe submission terms and reaffirmed standing stock-upload authority for future scheduled runs. Background execution and waiting excluded. |
+
+| 2026-09-24 | 18:35 CEST | 18:40 CEST | 0:02 | Corrected incomplete 40-photo batch accounting and explicitly approved Adobe CAPTCHA completion. Background selection, reconciliation and waiting excluded. |
+
+| 2026-09-24 | 18:47 CEST | 18:47 CEST | 0:01 | Clarified that some older photographs remain unsubmitted; expanded eligible-source discovery with historical deduplication required. Background review excluded. |
+
+| 2026-09-25 | 19:17 CEST | 19:18 CEST | 0:01 | PBM: approved cleaner RE Marketing selection and bounded public portfolio publication; five rental emails prepared for separate send review. Estimated active owner decision time only; background implementation and deployment excluded. |
+
+| 2026-09-27 | 12:07 CEST | 12:08 CEST | 0:01 | PBM/PBE: approved bounded native daily-video hosting implementation and parallel local toolchain work. Owner decision only; autonomous coding, testing, provider checks and waiting excluded. No additional deployment-route decision inferred. |
+
+| 2026-09-27 | 14:09 CEST | 14:19 CEST | 0:04 | PBM/PBE: selected existing download-domain hosting, approved narrow publisher and exact-photo reconciliation scope, and resumed coding after gates. Conservative four-minute active decision estimate; idle gaps and autonomous implementation, reviews and tests excluded. |
+
+| 2026-09-27 | 15:49 CEST | 15:53 CEST | 0:03 | PBM/PBE: reviewed catalog safeguards and approved coordinated guarded Backstage build/sign/idle installation. Conservative active decision estimate; background implementation excluded. |
+
+| 2026-09-27 | 18:26 CEST | 18:33 CEST | 0:03 | PBM/PBE: approved disabled backend/schema staging, confirmed idle execution window and discussed remaining hosting steps. Conservative active owner exchange estimate; autonomous release, tests, deployment and waiting excluded. |
+
+| 2026-09-27 | 19:15 CEST | 19:22 CEST | 0:02 | PBM/PBE: discussed the remaining hosting dependency and explicitly approved publishing the exact 869-listing catalog delta after safety checks. Conservative active owner exchange estimate; background review, checks and deployment excluded. |
+
+| 2026-09-28 | 14:41 CEST | 14:55 CEST | 0:01 | PBM/PBE: owner requested exact Cordoba completion; reconciled existing publications and explained the remaining legacy-photo registration decision. Conservative request/review estimate only; autonomous checks, tooling and waiting excluded. |
+
+| 2026-09-28 | 14:59 CEST | 15:40 CEST | 0:01 | PBM/PBE: owner requested the exact legacy-photo fix; source implemented and reviewed in draft PR29, with explicit merge/install/live-apply decision pending. Conservative request/handoff estimate only; autonomous coding, testing and waiting excluded. |
+
+| 2026-09-30 | 09:18 CEST | 09:19 CEST | 0:01 | PBM stock: explicitly confirmed Adobe terms and submission of the prepared 40-photo batch; reaffirmed standing routine authority. Owner decision only; background submission and verification excluded. |
+
+| 2026-11-07 | 15:19 CET | 16:46 CET | 0:03 | Diagnosed VPN-related Owner authentication failure and deleted Photos previews; owner authorized PBB-194 implementation and local release. Conservative active exchange estimate only; autonomous investigation, coding, tests and waiting excluded. |
+
+| 2026-11-07 | 17:16 CET | 17:28 CET | 0:03 | Requested resumable PBB-owned Photos discovery and a full inventory to recover older missed imports; conservative active direction estimate only, autonomous implementation and testing excluded. |
+
+| 2026-11-10 | — | — | 0:01 | PBE: requested Keychain repair and publication recovery using existing approvals. Conservative one-minute owner instruction estimate; autonomous debugging, testing, publishing and waiting excluded. |
+
+| 2026-11-15 | — | — | 0:01 | Resumed the project audit and requested completion; conservative owner-direction estimate only, autonomous audit and testing excluded. |
+
+| 2026-11-15 | — | — | 0:01 | Requested conversion of audit suggestions into YouTrack tickets; active direction only, autonomous duplicate checks and ticket creation excluded. |
+
+| 2026-11-17 | — | — | 0:01 | Requested resumption of audit tickets after internet recovery; active direction only, autonomous recovery and implementation excluded. |
+
+| 2026-11-17 | — | — | 0:01 | Requested diagnosis of low traffic and purchase revenue; active direction only, autonomous research excluded. |
+
+| 2026-11-17 | — | — | 0:01 | Requested ticket creation and draining for traffic and revenue improvements; active direction only, autonomous work excluded. |
+
+| 2026-11-17 | 13:34 CET | 13:34 CET | 0:01 | Resumed interrupted commercial improvement integration and authorized continued draining; active direction only, background work excluded. |
+
+| 2026-11-27 | 17:14 CET | 17:14 CET | 0:01 | Reported upload closed-database failures; active bug-report instruction only, autonomous diagnosis and repair excluded. |
+
+| 2026-11-27 | 18:17 CET | 18:17 CET | 0:01 | Approved exact catalog revision 3913 publication and verification; active decision only, autonomous deployment and waiting excluded. |
+
+| 2026-11-27 | 18:37 CET | 18:37 CET | 0:01 | Requested resuming publishing after rev 3913 verification; active instruction only, autonomous blocker diagnosis and ticketing excluded. |
+
+| 2026-11-27 | 18:45 CET | 18:45 CET | 0:01 | Approved Option 3 to fix PBE-227 and PBE-228, install Backstage v331.1, and drain already-uploaded batches; autonomous implementation, build, and deployment excluded. |
+
+| 2026-11-28 | 10:50 CET | 10:50 CET | 0:01 | Approved implementing PBE-229 and PBE-230, releasing Backstage v331.2, and draining Batches 2 & 3 plus the remaining publication queue; autonomous implementation, build, and publishing excluded. |
+
+| 2026-12-04 | 21:40 CET | 21:41 CET | 0:01 | Requested a project audit and Markdown report; active instruction only, autonomous audit excluded. |
+
+| 2026-12-04 | 22:00 CET | 22:01 CET | 0:01 | Authorized creating YouTrack tickets for the December 4 audit findings and draining safe fixes; active direction only, autonomous ticketing, coding, and testing excluded. |
+
+| 2026-12-06 | 09:45 CET | 09:46 CET | 0:01 | Requested status of PBE and PBB ticket draining and authorized proceeding; active direction only, autonomous rollout, verification, and ticket updates excluded. |
+
+| 2026-12-06 | 22:21 CET | 22:42 CET | 0:06 | Reviewed pros/cons one at a time and decided PBE-237 (A1+B2), PBE-231 (C1+D1), PBB-193 & PBE-222 (E1+F1), and PBE-208/211/212/213 (G1+H1); active decision walkthrough only, autonomous execution excluded. |
 
 ## Totals
 
-Active collaboration time used: 38:52
+Active collaboration time used: 42:50
 Remaining budget: not set

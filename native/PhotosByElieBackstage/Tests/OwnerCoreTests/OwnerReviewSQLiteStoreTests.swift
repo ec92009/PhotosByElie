@@ -5,6 +5,229 @@ import Testing
 
 @Suite("Owner Review SQLite parity")
 struct OwnerReviewSQLiteStoreTests {
+    @Test("Native and upload workers hash the same fixture edition including Unicode")
+    func fixtureRevisionParity() throws {
+        let row: [String: JSONValue] = ["fixture_id": .string("expo"),"source_version_id": .string("source"),
+            "title": .string("Álora / Escalera"),"country": .string("spain"),"keywords_json": .string("[\"café\",\"pasillo\"]")]
+        #expect(try FixtureEditionRevision.hash(row) == "b6aee3007af32ab06644320bf4e96fe41eb1dc4cf1cf8135a34506dfc7944bdf")
+    }
+
+    @Test("Fixture editions isolate approval, metadata, source versions and undo")
+    func fixtureEditionIsolation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fixture-editions-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: db)
+        let schema = Bundle.module.url(forResource: "fixture_editions_schema", withExtension: "sql", subdirectory: "Fixtures")!
+        try execute(db, String(contentsOf: schema, encoding: .utf8))
+        try execute(db, """
+            ALTER TABLE asset_ai_proposals ADD COLUMN fixture_id TEXT NOT NULL DEFAULT 'fixture-expo';
+            CREATE TABLE asset_source_versions(version_id TEXT PRIMARY KEY,asset_id TEXT,source_exists INTEGER,created_at TEXT);
+            INSERT INTO asset_source_versions VALUES ('original','asset-1',1,'2026-01-01'),('original-2','asset-2',1,'2026-01-01');
+            INSERT INTO fixtures VALUES ('marketing',NULL,NULL);
+            INSERT INTO fixture_asset_decisions SELECT 'marketing',asset_id,placement_state,eligibility_state,source,last_action,created_at,updated_at FROM fixture_asset_decisions WHERE fixture_id='fixture-expo';
+            """)
+        let store = OwnerReviewSQLiteStore(databaseURL: db)
+        _ = try store.reviewWindow(fixtureID: "fixture-expo")
+        _ = try store.reviewWindow(fixtureID: "marketing")
+        _ = try store.applyReview(.approve, fixtureID: "fixture-expo", assetIDs: ["asset-1"], title: "Apartment title", keywords: ["apartment"])
+        #expect(try store.reviewWindow(fixtureID: "marketing", stateFilters: ["approved"]).items.isEmpty)
+        let marketing = try store.applyReview(.approve, fixtureID: "marketing", assetIDs: ["asset-1"], title: "Marketing title", keywords: ["marketing"])
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["approved"]).items.first?.title == "Apartment title")
+        #expect(try store.reviewWindow(fixtureID: "marketing", stateFilters: ["approved"]).items.first?.title == "Marketing title")
+        _ = try store.applyReview(.editMetadata, fixtureID: "fixture-expo", assetIDs: ["asset-1"], title: "Changed apartment")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["approved"]).items.isEmpty)
+        _ = try store.undoReview(operationID: marketing.operationID)
+        #expect(try scalar(db, "SELECT title FROM fixture_asset_editions WHERE fixture_id='fixture-expo' AND asset_id='asset-1'") == "Changed apartment")
+        #expect(try scalar(db, "SELECT editorial_state FROM fixture_asset_editions WHERE fixture_id='marketing' AND asset_id='asset-1'") == "unreviewed")
+        #expect(try scalar(db, "SELECT COUNT(*) FROM fixture_edition_versions") == "2")
+    }
+
+    @Test("Proposal availability follows fixture, filters and the complete paginated queue")
+    func scopedProposalAvailability() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("proposal-count-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: db)
+        try execute(db, """
+            INSERT INTO fixtures(fixture_id) VALUES ('other-fixture');
+            UPDATE fixture_asset_decisions SET fixture_id='other-fixture' WHERE asset_id='asset-2';
+            INSERT INTO asset_ai_proposals(proposal_id,asset_id,run_id,attempt,status,proposed_title,created_at)
+              VALUES ('proposal-2','asset-2','run-1',1,'ready','Other proposal','2026-01-01T00:00:00Z');
+            """)
+        let store = OwnerReviewSQLiteStore(databaseURL: db)
+        let page = try store.reviewWindow(fixtureID: "fixture-expo", offset: 1, limit: 1)
+        #expect(page.items.isEmpty)
+        #expect(page.summary.availableProposals == 1)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", search: "no-match").summary.availableProposals == 0)
+        try execute(db, """
+            UPDATE fixture_asset_decisions SET fixture_id='fixture-expo' WHERE asset_id='asset-2';
+            UPDATE asset_ai_proposals SET status='superseded' WHERE asset_id='asset-2';
+            UPDATE asset_editorial_state SET editorial_state='requesting-ai' WHERE asset_id='asset-2';
+            """)
+        let pending = try store.reviewWindow(fixtureID: "fixture-expo")
+        #expect(pending.summary.availableProposals == 1)
+        #expect(pending.summary.requestingAI == 1)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", proposalAvailableOnly: true).items.count == 1)
+        try execute(db, "UPDATE fixture_asset_decisions SET placement_state='hidden' WHERE asset_id='asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo").summary.availableProposals == 0)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["hidden"]).summary.availableProposals == 1)
+    }
+
+    @Test("Review messages do not announce unrelated global proposals as new")
+    func scopedProposalMessage() {
+        let global = FixtureAIStatus(json: ["ready": .number(2)])
+        #expect(global.progressMessage(availableInReview: 1) == "1 proposal available in this Review view.")
+        #expect(global.progressMessage(availableInReview: 0) == "0 proposals available in this Review view.")
+        #expect(global.progressMessage().hasPrefix("Across all fixtures:"))
+    }
+
+    @Test("Visual-only and combined requests persist independently and undo atomically", arguments: [false, true])
+    func visualRequestScopes(combined: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("visual-request-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: db)
+        let store = OwnerReviewSQLiteStore(databaseURL: db)
+        let result = try store.applyReview(.requestAI, fixtureID: "fixture-expo", assetIDs: ["asset-1", "asset-2"],
+            aiReasons: combined ? ["location"] : [], visualAIReasons: ["contrast", "lighting-exposure", "contrast"])
+        #expect(result.changes.count == 2)
+        #expect(try scalar(db, "SELECT status FROM asset_ai_proposals WHERE proposal_id = 'proposal-1'") == (combined ? "superseded" : "ready"))
+        let reopened = try OwnerReviewSQLiteStore(databaseURL: db).reviewWindow(fixtureID: "fixture-expo", stateFilters: ["picked"])
+        #expect(reopened.items.count == 2)
+        for item in reopened.items {
+            #expect(item.visualAIReasons == ["contrast", "lighting-exposure"])
+            #expect(item.aiReasons == (combined ? ["location"] : []))
+            #expect(item.editorialState == (combined ? "requesting-ai" : "unreviewed"))
+            #expect(item.reviewStatusLabel == (combined ? "Review needed" : item.workflowStage.label))
+        }
+        #expect(reopened.summary.requestingAI == (combined ? 2 : 0))
+        var newVersion = try #require(reopened.items.first)
+        newVersion.sourceVersionID = "replacement-source"
+        #expect(newVersion.visualAIReasons.isEmpty)
+        _ = try store.undoReview(operationID: result.operationID)
+        #expect(try scalar(db, "SELECT visual_ai_request_json FROM asset_editorial_state WHERE asset_id = 'asset-1'") == "{}")
+        #expect(try scalar(db, "SELECT status FROM asset_ai_proposals WHERE proposal_id = 'proposal-1'") == "ready")
+    }
+
+    @Test("Approved awaiting upload excludes only receipts for the current source version")
+    func approvedAwaitingCurrentVersionUpload() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-pending-upload-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: databaseURL)
+        try execute(databaseURL, """
+            CREATE TABLE asset_source_versions(version_id TEXT PRIMARY KEY, asset_id TEXT, source_exists INTEGER, created_at TEXT);
+            INSERT INTO asset_source_versions VALUES ('v1','asset-1',1,'2026-01-01'),('v2','asset-2',1,'2026-01-01');
+            UPDATE asset_editorial_state SET editorial_state='approved';
+            UPDATE asset_delivery_state SET delivery_state='live',source_version_hash='v1' WHERE asset_id='asset-1';
+            UPDATE asset_delivery_state SET delivery_state='needs-upload',source_version_hash='v2' WHERE asset_id='asset-2';
+            """)
+        let store = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        let before = try Data(contentsOf: databaseURL)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["picked", "approved"]).items.map(\.id) == ["asset-2"])
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"]).items.isEmpty)
+        let excluded = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["picked", "uploaded"], limit: 1)
+        #expect(excluded.items.isEmpty && excluded.summary.total == 0 && !excluded.hasNext)
+        let both = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["approved", "uploaded"], limit: 1)
+        #expect(both.summary.total == 2 && both.items.count == 1 && both.hasNext)
+        #expect(try Data(contentsOf: databaseURL) == before)
+        try execute(databaseURL, "INSERT INTO asset_source_versions VALUES ('new-edit','asset-1',1,'2026-02-01')")
+        let newer = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["approved"])
+        #expect(newer.summary.total == 2)
+        #expect(newer.items.first(where: { $0.id == "asset-1" })?.deliveryState == "needs-upload")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"]).items.isEmpty)
+        try execute(databaseURL, "UPDATE asset_delivery_state SET source_version_hash='new-edit' WHERE asset_id='asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["approved"]).summary.total == 1)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"]).items.isEmpty)
+    }
+
+    @Test("Hidden is excluded from Uploaded unless explicitly enabled; fixture scope and counts are preserved")
+    func uploadedReviewStatus() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-uploaded-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: databaseURL)
+        try execute(databaseURL, "UPDATE asset_delivery_state SET delivery_state = 'live' WHERE asset_id = 'asset-1'; UPDATE fixture_asset_decisions SET placement_state = 'hidden' WHERE asset_id = 'asset-1'; INSERT INTO fixtures(fixture_id) VALUES ('other-fixture')")
+        let before = try Data(contentsOf: databaseURL)
+        let store = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        let uploaded = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"])
+        #expect(uploaded.items.isEmpty)
+        #expect(uploaded.summary.total == 0)
+        let combined = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded", "picked"])
+        #expect(Set(combined.items.map(\.id)) == ["asset-2"])
+        #expect(combined.summary.total == 1)
+        let overlap = try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded", "hidden"])
+        #expect(overlap.items.map(\.id) == ["asset-1"])
+        #expect(overlap.summary.total == 1)
+        #expect(try store.reviewWindow(fixtureID: "other-fixture", stateFilters: ["uploaded"]).items.isEmpty)
+        #expect(try Data(contentsOf: databaseURL) == before)
+        try execute(databaseURL, "UPDATE fixture_asset_decisions SET placement_state = 'undecided' WHERE asset_id = 'asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"]).items.map(\.id) == ["asset-1"])
+        try execute(databaseURL, "UPDATE sidecar_decisions SET pick_state = 'hidden' WHERE asset_id = 'asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["uploaded"]).items.isEmpty)
+    }
+
+    @Test("Excluded Review photos stay absent after refresh and relaunch until restored")
+    func excludedReviewItemsStayExcluded() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-exclude-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: databaseURL)
+        let store = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo").items.count == 2)
+        // Exact global visibility state written by the recoverable Waste Basket gateway.
+        try execute(databaseURL, "UPDATE sidecar_decisions SET pick_state = 'hidden', last_action = 'waste-basket-x' WHERE asset_id = 'asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo").items.map(\.id) == ["asset-2"])
+        try execute(databaseURL, "INSERT OR IGNORE INTO sidecar_decisions(asset_id) VALUES ('asset-2'); UPDATE sidecar_decisions SET pick_state = 'hidden', last_action = 'waste-basket-x' WHERE asset_id = 'asset-2'")
+        let reopened = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        let excluded = try reopened.reviewWindow(fixtureID: "fixture-expo", mode: .full, stateFilters: ["picked", "approved", "hidden"])
+        #expect(excluded.items.isEmpty)
+        #expect(excluded.summary.total == 0)
+        #expect(try scalar(databaseURL, "SELECT COUNT(*) FROM sidecar_assets") == "2")
+        try execute(databaseURL, "UPDATE sidecar_decisions SET pick_state = 'undecided', last_action = 'waste-basket-restore' WHERE asset_id = 'asset-1'")
+        #expect(try OwnerReviewSQLiteStore(databaseURL: databaseURL).reviewWindow(fixtureID: "fixture-expo").items.map(\.id) == ["asset-1"])
+    }
+
+    @Test("Fixture Hide remains discoverable independently of global Exclude")
+    func fixtureHideIsDistinctFromExclude() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-hide-exclude-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: databaseURL)
+        let store = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        _ = try store.applyReview(.hide, fixtureID: "fixture-expo", assetIDs: ["asset-1"])
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["hidden"]).items.map(\.id) == ["asset-1"])
+        #expect(try scalar(databaseURL, "SELECT pick_state FROM sidecar_decisions WHERE asset_id = 'asset-1'") == "undecided")
+        try execute(databaseURL, "UPDATE sidecar_decisions SET pick_state = 'hidden', last_action = 'waste-basket-x' WHERE asset_id = 'asset-1'")
+        #expect(try store.reviewWindow(fixtureID: "fixture-expo", stateFilters: ["hidden"]).items.isEmpty)
+    }
+
+    @Test("A later invalid Review target rolls back earlier asset changes and the audit operation")
+    func laterTargetFailureRollsBackWholeReview() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-atomic-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: databaseURL)
+        let store = OwnerReviewSQLiteStore(databaseURL: databaseURL)
+        _ = try store.applyReview(.approve, fixtureID: "fixture-expo", assetIDs: ["asset-1"])
+        let before = try Data(contentsOf: databaseURL)
+        #expect(throws: OwnerReviewSQLiteError.self) {
+            try store.applyReview(.returnToReview, fixtureID: "fixture-expo", assetIDs: ["asset-1", "asset-2"])
+        }
+        #expect(try scalar(databaseURL, "SELECT editorial_state FROM asset_editorial_state WHERE asset_id = 'asset-1'") == "approved")
+        #expect(try scalar(databaseURL, "SELECT COUNT(*) FROM fixture_review_operations") == "1")
+        #expect(try Data(contentsOf: databaseURL) == before)
+    }
+
     @Test("Country remains locked before PBE-154 and gains native assignment propagation and Undo after receipt")
     func countryGatePropagationAndUndo() throws {
         let root = FileManager.default.temporaryDirectory
@@ -470,6 +693,26 @@ struct OwnerReviewSQLiteStoreTests {
         #expect(try scalar(databaseURL, "SELECT editorial_state FROM asset_editorial_state WHERE asset_id = 'asset-1'") == "unreviewed")
     }
 
+    @Test("Reject AI withdrawal discards pending metadata and retains the original and delivery receipt")
+    func withdrawAIKeepsOriginal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reject-ai-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("Owner.sqlite")
+        try makeCopiedFixtureDatabase(at: db)
+        let store = OwnerReviewSQLiteStore(databaseURL: db)
+        let title = try scalar(db, "SELECT title FROM sidecar_decisions WHERE asset_id='asset-1'")
+        let delivery = try scalar(db, "SELECT delivery_state FROM asset_delivery_state WHERE asset_id='asset-1'")
+        _ = try store.applyReview(.requestAI, fixtureID: "fixture-expo", assetIDs: ["asset-1"])
+        #expect(try scalar(db, "SELECT status FROM asset_ai_proposals WHERE proposal_id='proposal-1'") == "superseded")
+        #expect(try scalar(db, "SELECT editorial_state FROM asset_editorial_state WHERE asset_id='asset-1'") == "unreviewed")
+        #expect(try scalar(db, "SELECT title FROM sidecar_decisions WHERE asset_id='asset-1'") == title)
+        #expect(try scalar(db, "SELECT delivery_state FROM asset_delivery_state WHERE asset_id='asset-1'") == delivery)
+        _ = try store.applyReview(.approve, fixtureID: "fixture-expo", assetIDs: ["asset-1"])
+        #expect(try scalar(db, "SELECT title FROM sidecar_decisions WHERE asset_id='asset-1'") == title)
+        #expect(try scalar(db, "SELECT status FROM asset_ai_proposals WHERE proposal_id='proposal-1'") == "superseded")
+    }
+
     @Test("Metadata edit preserves audit state and accepts a proposed draft on Undo")
     func editMetadataAndUndoCopiedFixture() throws {
         let root = FileManager.default.temporaryDirectory
@@ -651,6 +894,23 @@ struct OwnerReviewSQLiteStoreTests {
             mediaFilters: ["videos"]
         )
         #expect(videos.items.map(\.id) == ["asset-2"])
+
+        try execute(
+            databaseURL,
+            """
+            UPDATE sidecar_assets
+            SET raw_json = json_set(raw_json, '$.resourceFormats', json('["RAW","JPEG"]'))
+            WHERE asset_id = 'asset-1';
+            """
+        )
+        let rawBacked = try store.reviewWindow(
+            fixtureID: "fixture-expo",
+            mode: .full,
+            stateFilters: ["approved"],
+            rawBackingOnly: true
+        )
+        #expect(rawBacked.rawBackingOnly)
+        #expect(rawBacked.items.map(\.id) == ["asset-1"])
 
         let hidden = try store.reviewWindow(
             fixtureID: "fixture-expo",

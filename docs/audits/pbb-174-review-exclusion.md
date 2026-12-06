@@ -1,0 +1,13 @@
+# PBB-174 Review exclusion persistence
+
+The recoverable Waste Basket gateway writes global `sidecar_decisions.pick_state = 'hidden'` and preserves fixture placement for restoration. The native Review reader filtered tombstones and fixture placement but omitted global visibility. Refresh could therefore bring an excluded item back. The Python connector's Review reader already applied the missing predicate.
+
+The native query now excludes global hidden decisions before counts and pagination, matching that authority contract. Fixture-local Hide remains separate and appears under its existing Hidden filter. This change writes no source file, workflow state or schema.
+
+Two new copied-SQLite tests reproduce the defect before the fix, then verify single/multiple exclusion, fresh-store/relaunch reads, counts, explicit restoration, and the difference from fixture Hide. They model the exact visibility column written by the gateway; the actual gateway's regression suite independently verifies recoverable persistence and source protection. The existing delayed native lifecycle test now covers both single and multi-selection, successful removal and Undo. Existing failure/rollback and consecutive-action tests remain in place. No production exclusion is executed for validation.
+
+The maintainability baseline permits exactly one new SQL predicate line in the existing query/file, with an explicit review note; other ceilings are unchanged. Target installed release: v249.7/build321.
+
+Validation: 394 Swift tests in 31 suites pass; 95 Python Waste Basket gateway/native parity checks pass; maintainability check and whitespace validation pass. Initial reproduction failed on the missing visibility behavior, then passed after the one-line predicate fix. Source-only test setup was corrected before the final run (the copied fixture has two assets and lazily creates the second decision row).
+
+Installed receipt: v249.7/build321, source `d756b5d6ee15395254fd1d9a1245ecb4fc2ceeee`, Apple Development Elie Cohen/L9958JSM92; strict signature verification passes. Runtime204files, SHA-256 `b420b9bb9576863f3b248a5edca190e308b55673f39a4909d1b0df97e636c686`. Build320 exited through normal shutdown and remains the installer rollback. Release verification reports Owner authenticated and Photos authorized. Installed AX shows 25 matching Review items, the selected fixture and preserved nightly preference, then completion with enabled Search/Refresh and normal actions. Concurrent user activity means live count differences are not used as the controlled proof; copied-SQLite tests supply that proof. No real exclusion, restoration, edit-job cancellation or AI request was performed by this verification. Cloud release archive was not published.

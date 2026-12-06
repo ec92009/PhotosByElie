@@ -50,7 +50,12 @@ public struct OwnerCullingSQLiteStore: Sendable {
         editorialFilters: [GalleryEditorialFilter] = [],
         deliveryFilters: [GalleryDeliveryFilter] = [],
         sourceFilters: [GallerySourceFilter] = [.available],
-        burstsOnly: Bool = false
+        rawBackingOnly: Bool = false,
+        burstsOnly: Bool = false,
+        dateFrom: String = "",
+        dateTo: String = "",
+        megapixelComparison: CullingMegapixelComparison? = nil,
+        megapixelValue: Double? = nil
     ) throws -> FixtureCullingWindow {
         let cleanFixtureID = fixtureID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanFixtureID.isEmpty else {
@@ -76,6 +81,13 @@ public struct OwnerCullingSQLiteStore: Sendable {
         let selectedEditorial = Set(editorialFilters)
         let selectedDelivery = Set(deliveryFilters)
         let selectedSources = Set(sourceFilters)
+        let (selectedDateFrom, selectedDateTo) = CullingWorkspace.normalizedDateRange(
+            dateFrom: dateFrom,
+            dateTo: dateTo
+        )
+        let selectedMegapixels = megapixelValue.flatMap {
+            $0.isFinite && $0 > 0 ? $0 : nil
+        }
         let needsUnavailableIdentityFallback = selectedSources.isEmpty
             || selectedSources.contains(.unavailable)
 
@@ -84,6 +96,9 @@ public struct OwnerCullingSQLiteStore: Sendable {
             busyTimeoutMilliseconds: busyTimeoutMilliseconds,
             readOnly: true
         )
+        let hasCurrentEquipment = try connection.queryOne(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_current_equipment'"
+        ) != nil
         guard let fixture = try connection.queryOne(
             "SELECT fixture_id, parent_fixture_id, candidate_mode FROM fixtures WHERE fixture_id = ? AND archived_at IS NULL",
             bindings: [.string(cleanFixtureID)]
@@ -91,145 +106,13 @@ public struct OwnerCullingSQLiteStore: Sendable {
             throw OwnerCullingSQLiteError.invalid("fixture does not exist or is archived")
         }
 
-        let parentFixtureID = fixture["parent_fixture_id"]?.stringValue
-        var fromSQL = "sidecar_assets AS asset\n"
-        var bindings: [CullingSQLiteBinding] = []
-        if let parentFixtureID, !parentFixtureID.isEmpty {
-            fromSQL += """
-                JOIN fixture_asset_decisions AS parent_decision
-                  ON parent_decision.asset_id = asset.asset_id
-                 AND parent_decision.fixture_id = ?
-                 AND parent_decision.placement_state = 'picked'
-                 AND parent_decision.eligibility_state = 'active'
-                """
-            bindings.append(.string(parentFixtureID))
-        }
-        fromSQL += """
-            LEFT JOIN fixture_asset_decisions AS current_decision
-              ON current_decision.asset_id = asset.asset_id
-             AND current_decision.fixture_id = ?
-            LEFT JOIN sidecar_decisions AS global_decision
-              ON global_decision.asset_id = asset.asset_id
-            LEFT JOIN asset_editorial_state AS editorial
-              ON editorial.asset_id = asset.asset_id
-            LEFT JOIN asset_delivery_state AS delivery
-              ON delivery.asset_id = asset.asset_id
-            LEFT JOIN asset_source_versions AS latest_source
-              ON latest_source.version_id = (
-                SELECT source_version.version_id
-                FROM asset_source_versions AS source_version
-                WHERE source_version.asset_id = asset.asset_id
-                ORDER BY source_version.created_at DESC, source_version.version_id DESC
-                LIMIT 1
-              )
-            """
-        if needsUnavailableIdentityFallback {
-            fromSQL += """
-                LEFT JOIN exact_identity_cloud_fallbacks AS exact_identity
-                  ON COALESCE(asset.missing_at, '') <> ''
-                 AND exact_identity.local_identifier = json_extract(asset.raw_json, '$.localIdentifier')
-                """
-        }
-        bindings.append(.string(cleanFixtureID))
-
-        let exactIdentityCTE = needsUnavailableIdentityFallback
-            ? """
-              WITH exact_identity_cloud_fallbacks AS (
-                SELECT local_identifier, MAX(cloud_identifier) AS cloud_identifier
-                FROM (
-                  SELECT json_extract(raw_json, '$.localIdentifier') AS local_identifier,
-                         CASE
-                           WHEN source_anchor LIKE 'apple-photos-cloud://%'
-                             THEN substr(source_anchor, length('apple-photos-cloud://') + 1)
-                           ELSE COALESCE(
-                             json_extract(raw_json, '$.cloudIdentifier'),
-                             json_extract(raw_json, '$.phCloudIdentifier'),
-                             json_extract(raw_json, '$.cloudIdentifierString'),
-                             ''
-                           )
-                         END AS cloud_identifier
-                  FROM sidecar_assets
-                  WHERE COALESCE(missing_at, '') = ''
-                )
-                WHERE trim(COALESCE(local_identifier, '')) <> ''
-                  AND trim(COALESCE(cloud_identifier, '')) <> ''
-                GROUP BY local_identifier
-                HAVING COUNT(DISTINCT cloud_identifier) = 1
-              )
-              """
-            : ""
-        let exactIdentitySelection = needsUnavailableIdentityFallback
-            ? "COALESCE(exact_identity.cloud_identifier, '')"
-            : "''"
-        let rows = try connection.query(
-            """
-            \(exactIdentityCTE)
-            SELECT asset.asset_id,
-                   COALESCE(asset.source_anchor, '') AS source_anchor,
-                   COALESCE(asset.raw_json, '{}') AS raw_json,
-                   COALESCE(asset.filename, '') AS filename,
-                   COALESCE(asset.media_type, 'photo') AS media_type,
-                   COALESCE(asset.captured_at, '') AS captured_at,
-                   COALESCE(asset.photos_title, '') AS photos_title,
-                   COALESCE(asset.photos_keywords_json, '[]') AS photos_keywords_json,
-                   COALESCE(asset.location_label, '') AS location_label,
-                   COALESCE(asset.location_keywords_json, '[]') AS location_keywords_json,
-                   COALESCE(asset.pixel_width, 0) AS pixel_width,
-                   COALESCE(asset.pixel_height, 0) AS pixel_height,
-                   COALESCE(global_decision.title, '') AS decision_title,
-                   COALESCE(global_decision.keywords_json, '[]') AS decision_keywords_json,
-                   COALESCE(current_decision.placement_state, 'undecided') AS placement_state,
-                   COALESCE(current_decision.eligibility_state, 'active') AS eligibility_state,
-                   COALESCE(global_decision.rating, 0) AS rating,
-                   COALESCE(global_decision.color, '') AS color,
-                   COALESCE(editorial.editorial_state, global_decision.metadata_state, 'unreviewed') AS editorial_state,
-                   CASE WHEN EXISTS (
-                     SELECT 1
-                     FROM asset_ai_proposals AS proposal
-                     WHERE proposal.asset_id = asset.asset_id
-                       AND proposal.status IN ('ready', 'loaded')
-                   ) THEN 1 ELSE 0 END AS proposal_available,
-                   COALESCE(delivery.delivery_state, 'not-ready') AS delivery_state,
-                   CASE
-                     WHEN COALESCE(asset.missing_at, '') <> '' THEN 0
-                     WHEN COALESCE(latest_source.source_exists, 1) = 0 THEN 0
-                     WHEN COALESCE(latest_source.state, '') = 'source-missing' THEN 0
-                     ELSE 1
-                   END AS source_available,
-                   \(exactIdentitySelection) AS exact_identity_cloud_fallback,
-                   COALESCE((
-                     SELECT CAST(COALESCE(
-                       json_extract(upload.value, '$.bytes'),
-                       json_extract(upload.value, '$.existing.bytes')
-                     ) AS INTEGER)
-                     FROM sidecar_upload_bridge_run_items AS run_item,
-                          json_each(COALESCE(run_item.upload_keys_json, '[]')) AS upload
-                     WHERE run_item.asset_id = asset.asset_id
-                       AND json_extract(upload.value, '$.kind') = 'private-master'
-                       AND CAST(COALESCE(
-                         json_extract(upload.value, '$.bytes'),
-                         json_extract(upload.value, '$.existing.bytes'),
-                         0
-                       ) AS INTEGER) > 0
-                     ORDER BY run_item.updated_at DESC
-                     LIMIT 1
-                   ), CAST(COALESCE(
-                     json_extract(asset.raw_json, '$.originalByteCount'),
-                     json_extract(asset.raw_json, '$.original_byte_count'),
-                     0
-                   ) AS INTEGER)) AS original_byte_count
-            FROM \(fromSQL)
-            WHERE NOT EXISTS (
-                SELECT 1
-                FROM sidecar_tombstones AS tombstone
-                WHERE tombstone.asset_id = asset.asset_id
-                  AND tombstone.tombstone_state = 'active'
-              )
-              AND COALESCE(global_decision.pick_state, '') <> 'hidden'
-            ORDER BY asset.captured_at DESC, asset.asset_id
-            """,
-            bindings: bindings
-        )
+        let rows = try CullingWindowQuery(
+            fixtureID: cleanFixtureID,
+            parentFixtureID: fixture["parent_fixture_id"]?.stringValue,
+            needsUnavailableIdentityFallback: needsUnavailableIdentityFallback,
+            hasCurrentEquipment: hasCurrentEquipment,
+            hasFixtureEditions: try connection.queryOne("SELECT 1 FROM sqlite_master WHERE name='fixture_asset_editions'") != nil
+        ).read(using: connection)
 
         let searchTerms = cullingSearchTerms(search)
         let searchableEquipment: [String: OwnerAssetSourceMetadata]
@@ -239,75 +122,44 @@ public struct OwnerCullingSQLiteStore: Sendable {
         if searchTerms.isEmpty || exactAssetIDSearch {
             searchableEquipment = [:]
         } else {
-            searchableEquipment = (try? OwnerAssetSourceSQLiteStore(databaseURL: databaseURL)
-                .metadata(assetIDs: rows.compactMap { $0["asset_id"]?.stringValue })) ?? [:]
+            searchableEquipment = Dictionary(
+                uniqueKeysWithValues: rows.compactMap { row in
+                    guard let assetID = row["asset_id"]?.stringValue, !assetID.isEmpty else {
+                        return nil
+                    }
+                    return (assetID, cullingInlineEquipment(row))
+                }
+            )
         }
         let burstAssetIDs = burstsOnly
             ? Set(cullingBurstRows(rows).compactMap { $0["asset_id"]?.stringValue })
             : []
-        let filteredRows = rows.filter { row in
-            if burstsOnly,
-               !burstAssetIDs.contains(row["asset_id"]?.stringValue ?? "") {
-                return false
-            }
-            let media = cullingMediaType(row["media_type"]?.stringValue ?? "photo") ?? "photo"
-            guard selectedMedia.isEmpty || selectedMedia.count == 2 || selectedMedia.contains(media) else {
-                return false
-            }
-            let rating = row["rating"]?.intValue ?? 0
-            guard selectedRatings.isEmpty || selectedRatings.count == 6 || selectedRatings.contains(rating) else {
-                return false
-            }
-            let color = row["color"]?.stringValue ?? ""
-            guard selectedColors.isEmpty || selectedColors.count == 6 || selectedColors.contains(color) else {
-                return false
-            }
-            guard cullingEditorialMatches(row, filters: selectedEditorial) else {
-                return false
-            }
-            let delivery = GalleryDeliveryFilter(
-                rawValue: row["delivery_state"]?.stringValue ?? "not-ready"
-            )
-            let placement = row["placement_state"]?.stringValue ?? "undecided"
-            let editorial = row["editorial_state"]?.stringValue ?? "unreviewed"
-            guard selectedDelivery.isEmpty || (
-                placement == FixturePlacementState.picked.rawValue
-                    && editorial == "approved"
-                    && delivery.map(selectedDelivery.contains) == true
-            ) else {
-                return false
-            }
-            let source = ((row["source_available"]?.intValue ?? 1) != 0)
-                ? GallerySourceFilter.available
-                : GallerySourceFilter.unavailable
-            guard selectedSources.isEmpty || selectedSources.contains(source) else {
-                return false
-            }
+        let captureFilter = CullingCaptureFilter(
+            rawBackingOnly: rawBackingOnly, burstAssetIDs: burstsOnly ? burstAssetIDs : nil,
+            selectedDateFrom: selectedDateFrom, selectedDateTo: selectedDateTo,
+            megapixelComparison: megapixelComparison, selectedMegapixels: selectedMegapixels
+        )
+        let selectionFilter = CullingSelectionFilter(
+            selectedMedia: selectedMedia, selectedRatings: selectedRatings, selectedColors: selectedColors,
+            selectedEditorial: selectedEditorial, selectedDelivery: selectedDelivery, selectedSources: selectedSources
+        )
+        let sourceFilteredRows = rows.filter { row in
+            guard captureFilter.matches(row), selectionFilter.matches(row) else { return false }
             return cullingSearchMatches(
                 row,
                 equipment: row["asset_id"]?.stringValue.flatMap { searchableEquipment[$0] },
                 terms: searchTerms
             )
         }
-        let viewRows = filteredRows.filter {
-            effectiveViews.contains($0["placement_state"]?.stringValue ?? "undecided")
-        }
+        let filteredRows = cullingCollapseExactIdentityAliases(
+            sourceFilteredRows,
+            sourceFilters: selectedSources
+        )
+        let viewRows = filteredRows.filter { cullingViewMatches($0, views: effectiveViews) }
         let pageStart = min(safeOffset, viewRows.count)
         let pageEnd = min(viewRows.count, pageStart + safeLimit)
         let page = Array(viewRows[pageStart..<pageEnd])
-        let summary = FixtureCullingSummary(json: [
-            "filtered": .number(Double(viewRows.count)),
-            "universe": .number(Double(filteredRows.count)),
-            "undecided": .number(Double(filteredRows.filter {
-                ($0["placement_state"]?.stringValue ?? "undecided") == "undecided"
-            }.count)),
-            "picked": .number(Double(filteredRows.filter {
-                ($0["placement_state"]?.stringValue ?? "") == "picked"
-            }.count)),
-            "hidden": .number(Double(filteredRows.filter {
-                ($0["placement_state"]?.stringValue ?? "") == "hidden"
-            }.count)),
-        ])
+        let summary = cullingSummary(rows: filteredRows, visibleCount: viewRows.count)
         let outputView = effectiveViews.count == 1
             ? (FixtureCullingView(rawValue: effectiveViews.first ?? "") ?? .allActive).rawValue
             : FixtureCullingView.allActive.rawValue
@@ -617,6 +469,25 @@ public struct OwnerCullingSQLiteStore: Sendable {
     }
 }
 
+private func cullingHasRAWBacking(_ row: [String: JSONValue]) -> Bool {
+    let raw = cullingJSONObject(row["raw_json"]?.stringValue ?? "{}")
+    let directFormats = [
+        raw["resourceFormat"]?.stringValue,
+        raw["preferredResourceFormat"]?.stringValue,
+    ]
+    if directFormats.compactMap({ $0 }).contains(where: { $0.caseInsensitiveCompare("RAW") == .orderedSame }) {
+        return true
+    }
+    if raw["resourceFormats"]?.arrayValue?.compactMap(\.stringValue).contains(where: {
+        $0.caseInsensitiveCompare("RAW") == .orderedSame
+    }) == true {
+        return true
+    }
+    return raw["resources"]?.arrayValue?.contains(where: { resource in
+        resource.objectValue?["format"]?.stringValue?.caseInsensitiveCompare("RAW") == .orderedSame
+    }) == true
+}
+
 private func cullingBurstRows(
     _ rows: [[String: JSONValue]],
     maximumGap: TimeInterval = 2
@@ -669,6 +540,32 @@ private func cullingEditorialMatches(
     }
 }
 
+private func cullingHasCurrentR2Upload(_ row: [String: JSONValue]) -> Bool {
+    let receiptVersion = row["delivery_source_version_hash"]?.stringValue ?? ""
+    let currentVersion = row["current_source_version_id"]?.stringValue ?? ""
+    return row["delivery_state"]?.stringValue == "live"
+        && !receiptVersion.isEmpty
+        && receiptVersion == currentVersion
+}
+
+private func cullingViewMatches(
+    _ row: [String: JSONValue],
+    views: Set<String>
+) -> Bool {
+    views.contains(row["placement_state"]?.stringValue ?? "undecided")
+        || (views.contains("uploaded") && row["delivery_state"]?.stringValue == "live")
+        || (
+            views.contains("uploaded-without-approval")
+                && cullingHasCurrentR2Upload(row)
+                && !cullingIsPickedAndApproved(row)
+        )
+}
+
+private func cullingIsPickedAndApproved(_ row: [String: JSONValue]) -> Bool {
+    (row["placement_state"]?.stringValue ?? "undecided") == FixturePlacementState.picked.rawValue
+        && (row["editorial_state"]?.stringValue ?? "unreviewed") == "approved"
+}
+
 private func cullingMediaType(_ value: String) -> String? {
     switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
     case "photo", "photos": return "photo"
@@ -689,6 +586,19 @@ private func cullingSearchTerms(_ search: String) -> [String] {
         .filter { !$0.isEmpty }
         .prefix(8)
         .map(cullingFold)
+}
+
+private func cullingInlineEquipment(
+    _ row: [String: JSONValue]
+) -> OwnerAssetSourceMetadata {
+    OwnerAssetSourceMetadata(
+        mediaType: row["media_type"]?.stringValue ?? "photo",
+        pixelWidth: row["pixel_width"]?.intValue ?? 0,
+        pixelHeight: row["pixel_height"]?.intValue ?? 0,
+        cameraBody: row["search_camera_body"]?.stringValue ?? "",
+        lens: row["search_lens"]?.stringValue ?? "",
+        focalLength: row["search_focal_length"]?.stringValue ?? ""
+    )
 }
 
 private func cullingSearchMatches(
@@ -749,31 +659,19 @@ private func summaryJSON(_ summary: FixtureCullingSummary) -> [String: JSONValue
         "undecided": .number(Double(summary.undecided)),
         "picked": .number(Double(summary.picked)),
         "hidden": .number(Double(summary.hidden)),
+        "uploaded": .number(Double(summary.uploaded)),
     ]
 }
 
 private func cullingAssetJSON(_ row: [String: JSONValue]) -> JSONValue {
     let raw = cullingJSONObject(row["raw_json"]?.stringValue ?? "{}")
-    let sourceAnchor = row["source_anchor"]?.stringValue ?? ""
     let sourceAvailable = (row["source_available"]?.intValue ?? 1) != 0
-    let cloudIdentifier = sourceAnchor.hasPrefix("apple-photos-cloud://")
-        ? String(sourceAnchor.dropFirst("apple-photos-cloud://".count))
-        : ""
-    let exactIdentityCloudFallback = row["exact_identity_cloud_fallback"]?.stringValue ?? ""
-    let photoLibraryIdentifier = cloudIdentifier.isEmpty
-        ? raw["cloudIdentifier"]?.stringValue
-            ?? raw["phCloudIdentifier"]?.stringValue
-            ?? raw["cloudIdentifierString"]?.stringValue
-            ?? (!sourceAvailable && !exactIdentityCloudFallback.isEmpty
-                ? exactIdentityCloudFallback
-                : nil)
-            ?? raw["localIdentifier"]?.stringValue
-            ?? sourceAnchor.replacingOccurrences(of: "apple-photos://", with: "")
-        : cloudIdentifier
+    let photoLibraryIdentifier = cullingPhotoLibraryIdentifier(row)
     let photosTitle = row["photos_title"]?.stringValue ?? ""
     let decisionTitle = row["decision_title"]?.stringValue ?? ""
     let editorialState = row["editorial_state"]?.stringValue ?? "unreviewed"
-    let keywordsJSON = editorialState == "unreviewed"
+    let scoped = row["fixture_scoped"]?.intValue == 1
+    let keywordsJSON = !scoped && editorialState == "unreviewed"
         ? row["photos_keywords_json"]?.stringValue ?? "[]"
         : row["decision_keywords_json"]?.stringValue ?? "[]"
     let keywords = cullingStringArray(keywordsJSON)
@@ -783,7 +681,7 @@ private func cullingAssetJSON(_ row: [String: JSONValue]) -> JSONValue {
     return .object([
         "assetId": row["asset_id"] ?? .string(""),
         "photoLibraryIdentifier": .string(photoLibraryIdentifier),
-        "title": .string(photosTitle.isEmpty ? decisionTitle : photosTitle),
+        "title": .string(scoped ? decisionTitle : (photosTitle.isEmpty ? decisionTitle : photosTitle)),
         "filename": row["filename"] ?? .string(""),
         "mediaType": row["media_type"] ?? .string("photo"),
         "capturedAt": row["captured_at"] ?? .string(""),
@@ -808,11 +706,66 @@ private func cullingAssetJSON(_ row: [String: JSONValue]) -> JSONValue {
     ])
 }
 
-private enum CullingSQLiteBinding {
+/// Mixed Available + Unavailable views should represent one Photos identity
+/// once. A missing legacy alias remains inspectable in the dedicated
+/// Unavailable view, and an exact asset-ID search still returns the one matching
+/// row because the canonical sibling is not part of that filtered result.
+private func cullingCollapseExactIdentityAliases(
+    _ rows: [[String: JSONValue]],
+    sourceFilters: Set<GallerySourceFilter>
+) -> [[String: JSONValue]] {
+    let showsMixedSourceStates = sourceFilters.isEmpty
+        || sourceFilters == Set(GallerySourceFilter.allCases)
+    guard showsMixedSourceStates else { return rows }
+
+    var collapsed: [[String: JSONValue]] = []
+    var indexByPhotosIdentity: [String: Int] = [:]
+    for row in rows {
+        let photosIdentity = cullingPhotoLibraryIdentifier(row)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !photosIdentity.isEmpty else {
+            collapsed.append(row)
+            continue
+        }
+        if let existingIndex = indexByPhotosIdentity[photosIdentity] {
+            let existingAvailable = (collapsed[existingIndex]["source_available"]?.intValue ?? 1) != 0
+            let candidateAvailable = (row["source_available"]?.intValue ?? 1) != 0
+            if candidateAvailable && !existingAvailable {
+                collapsed[existingIndex] = row
+            }
+        } else {
+            indexByPhotosIdentity[photosIdentity] = collapsed.count
+            collapsed.append(row)
+        }
+    }
+    return collapsed
+}
+
+private func cullingPhotoLibraryIdentifier(_ row: [String: JSONValue]) -> String {
+    let raw = cullingJSONObject(row["raw_json"]?.stringValue ?? "{}")
+    let sourceAnchor = row["source_anchor"]?.stringValue ?? ""
+    let sourceAvailable = (row["source_available"]?.intValue ?? 1) != 0
+    let cloudIdentifier = sourceAnchor.hasPrefix("apple-photos-cloud://")
+        ? String(sourceAnchor.dropFirst("apple-photos-cloud://".count))
+        : ""
+    let exactIdentityCloudFallback = row["exact_identity_cloud_fallback"]?.stringValue ?? ""
+    return cloudIdentifier.isEmpty
+        ? raw["cloudIdentifier"]?.stringValue
+            ?? raw["phCloudIdentifier"]?.stringValue
+            ?? raw["cloudIdentifierString"]?.stringValue
+            ?? (!sourceAvailable && !exactIdentityCloudFallback.isEmpty
+                ? exactIdentityCloudFallback
+                : nil)
+            ?? raw["localIdentifier"]?.stringValue
+            ?? sourceAnchor.replacingOccurrences(of: "apple-photos://", with: "")
+        : cloudIdentifier
+}
+
+enum CullingSQLiteBinding {
     case string(String)
 }
 
-private final class CullingSQLiteConnection {
+final class CullingSQLiteConnection {
     private let database: OpaquePointer
 
     init(
@@ -948,4 +901,111 @@ private func unique(_ values: [String]) -> [String] {
 
 private func eventID() -> String {
     "fde-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
+}
+
+private struct CullingCaptureFilter {
+    let rawBackingOnly: Bool
+    let burstAssetIDs: Set<String>?
+    let selectedDateFrom: String?
+    let selectedDateTo: String?
+    let megapixelComparison: CullingMegapixelComparison?
+    let selectedMegapixels: Double?
+
+    func matches(_ row: [String: JSONValue]) -> Bool {
+        if rawBackingOnly, !cullingHasRAWBacking(row) {
+            return false
+        }
+        if let burstAssetIDs,
+           !burstAssetIDs.contains(row["asset_id"]?.stringValue ?? "") {
+            return false
+        }
+        if selectedDateFrom != nil || selectedDateTo != nil {
+            guard let capturedDay = CullingWorkspace.normalizedCapturedDay(
+                row["captured_at"]?.stringValue ?? ""
+            ) else {
+                return false
+            }
+            if let selectedDateFrom, capturedDay < selectedDateFrom { return false }
+            if let selectedDateTo, capturedDay > selectedDateTo { return false }
+        }
+        if let megapixelComparison,
+           let selectedMegapixels {
+            guard let megapixels = CullingWorkspace.displayedMegapixels(
+                pixelWidth: row["pixel_width"]?.intValue ?? 0,
+                pixelHeight: row["pixel_height"]?.intValue ?? 0
+            ), megapixelComparison.matches(megapixels, threshold: selectedMegapixels) else {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+private struct CullingSelectionFilter {
+    let selectedMedia: Set<String>
+    let selectedRatings: Set<Int>
+    let selectedColors: Set<String>
+    let selectedEditorial: Set<GalleryEditorialFilter>
+    let selectedDelivery: Set<GalleryDeliveryFilter>
+    let selectedSources: Set<GallerySourceFilter>
+
+    func matches(_ row: [String: JSONValue]) -> Bool {
+        let media = cullingMediaType(row["media_type"]?.stringValue ?? "photo") ?? "photo"
+        guard selectedMedia.isEmpty || selectedMedia.count == 2 || selectedMedia.contains(media) else {
+            return false
+        }
+        let rating = row["rating"]?.intValue ?? 0
+        guard selectedRatings.isEmpty || selectedRatings.count == 6 || selectedRatings.contains(rating) else {
+            return false
+        }
+        let color = row["color"]?.stringValue ?? ""
+        guard selectedColors.isEmpty || selectedColors.count == 6 || selectedColors.contains(color) else {
+            return false
+        }
+        guard cullingEditorialMatches(row, filters: selectedEditorial) else {
+            return false
+        }
+        return matchesDeliveryAndSource(row)
+    }
+
+    private func matchesDeliveryAndSource(_ row: [String: JSONValue]) -> Bool {
+        let delivery = GalleryDeliveryFilter(
+            rawValue: row["delivery_state"]?.stringValue ?? "not-ready"
+        )
+        let placement = row["placement_state"]?.stringValue ?? "undecided"
+        let editorial = row["editorial_state"]?.stringValue ?? "unreviewed"
+        guard selectedDelivery.isEmpty || (
+            placement == FixturePlacementState.picked.rawValue
+                && editorial == "approved"
+                && delivery.map(selectedDelivery.contains) == true
+        ) else {
+            return false
+        }
+        let source = ((row["source_available"]?.intValue ?? 1) != 0)
+            ? GallerySourceFilter.available
+            : GallerySourceFilter.unavailable
+        guard selectedSources.isEmpty || selectedSources.contains(source) else {
+            return false
+        }
+        return true
+    }
+}
+
+private func cullingSummary(rows: [[String: JSONValue]], visibleCount: Int) -> FixtureCullingSummary {
+    return FixtureCullingSummary(json: [
+        "filtered": .number(Double(visibleCount)),
+        "universe": .number(Double(rows.count)),
+        "undecided": .number(Double(rows.filter {
+            ($0["placement_state"]?.stringValue ?? "undecided") == "undecided"
+        }.count)),
+        "picked": .number(Double(rows.filter {
+            ($0["placement_state"]?.stringValue ?? "") == "picked"
+        }.count)),
+        "uploaded": .number(Double(rows.filter {
+            $0["delivery_state"]?.stringValue == "live"
+        }.count)),
+        "hidden": .number(Double(rows.filter {
+            ($0["placement_state"]?.stringValue ?? "") == "hidden"
+        }.count)),
+    ])
 }

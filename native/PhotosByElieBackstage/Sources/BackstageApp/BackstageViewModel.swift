@@ -1,6 +1,8 @@
 import AppKit
+import Combine
 import Foundation
 import OwnerCore
+import UniformTypeIdentifiers
 
 private enum ActivityRefreshError: Error {
     case timedOut
@@ -63,6 +65,7 @@ struct ReviewHistoryEntry: Identifiable, Sendable {
     var mode: FixtureReviewMode
     var stateFilters: Set<FixtureReviewStateFilter>
     var proposalAvailableOnly: Bool
+    var rawBackingOnly: Bool = false
     var mediaFilters: Set<CullingMediaFilter>
     var search: String
     var offset: Int
@@ -108,7 +111,7 @@ enum CullingThumbnailFailure: Equatable, Sendable {
         case .photosAccess:
             "Choose Allow Photos or grant Full Access in System Settings."
         case .assetUnavailable:
-            "This asset is not in the current Photos library. Retry after Photos sync completes."
+            "Photos cannot find this photo. Restore it from Recently Deleted if needed, or use Refresh & discover to update this Gallery page."
         case .previewUnavailable:
             "Photos could not prepare this preview. Retry after a transient or iCloud download failure."
         case .timedOut:
@@ -134,6 +137,7 @@ enum CullingThumbnailFailure: Equatable, Sendable {
 
 enum GallerySavedView: String, CaseIterable, Identifiable {
     case allAssets = "All fixture assets"
+    case uploadedWithoutApproval = "Uploaded without approval"
     case culling = "Culling — Undecided"
     case reviewQueue = "Review queue"
     case approved = "Approved"
@@ -153,6 +157,7 @@ final class BackstageViewModel: ObservableObject {
         case fixtures = "Fixtures"
         case access = "People & Access"
         case culling = "Culling"
+        case editReturns = "Edit Returns"
         case review = "Review"
         case metadata = "Metadata"
         case wasteBasket = "Waste Basket"
@@ -163,8 +168,22 @@ final class BackstageViewModel: ObservableObject {
         var id: String { rawValue }
 
         var title: String {
-            self == .culling ? "Gallery" : rawValue
+            switch self {
+            case .culling: "Gallery"
+            case .delivery: "Client Delivery"
+            case .publication: "Storage Maintenance"
+            default: rawValue
+            }
         }
+    }
+
+    enum ContentSelectionScope: String, Equatable, Sendable {
+        case none
+        case fixtureAssets
+        case culling
+        case review
+        case wasteBasket
+        case uploads
     }
 
     @Published var selection: Section? {
@@ -174,6 +193,7 @@ final class BackstageViewModel: ObservableObject {
             }
         }
     }
+    let isReadOnlyAccessibilitySmoke: Bool
     @Published var actions: [OwnerAction] = []
     @Published var status = "Not connected"
     @Published private var cullingPreviewPanelVisible: Bool {
@@ -210,15 +230,37 @@ final class BackstageViewModel: ObservableObject {
     @Published var authenticationStatus = "Checking this Mac's Keychain session…"
     @Published var isAuthenticating = false
     @Published private(set) var isSettingUpThisMac = false
+    @Published private(set) var isCancellingMacSetup = false
     @Published private(set) var enrolledOwnerDevices: [OwnerDevice] = []
     @Published private(set) var ownerDeviceManagementStatus = "Enrolled Macs have not been refreshed."
     @Published private(set) var isRefreshingOwnerDevices = false
     @Published private(set) var pendingOwnerDeviceRevocation: OwnerDevice?
+    var paidOrderRefundOrderID: String {
+        get { refundWorkflow.paidOrderRefundOrderID }
+        set { refundWorkflow.paidOrderRefundOrderID = newValue }
+    }
+    var paidOrderRefundReason: String {
+        get { refundWorkflow.paidOrderRefundReason }
+        set { refundWorkflow.paidOrderRefundReason = newValue }
+    }
+    var paidOrderRefundPreview: PaidOrderRefundPreview? {
+        get { refundWorkflow.paidOrderRefundPreview }
+    }
+    var paidOrderRefundStatus: String {
+        get { refundWorkflow.paidOrderRefundStatus }
+    }
+    var isReconcilingPaidOrderRefund: Bool {
+        get { refundWorkflow.isReconcilingPaidOrderRefund }
+    }
+    var isPaidOrderRefundConfirmationPresented: Bool {
+        get { refundWorkflow.isPaidOrderRefundConfirmationPresented }
+    }
     @Published var photoAccess: PhotoLibraryAccess
     @Published var libraryItems: [PhotoLibraryItem] = []
     @Published var selectedPhotoIDs: Set<String> = []
     @Published var photoPreview: PhotoPreview?
     @Published var photoStatus = "Photo library not loaded."
+    @Published private(set) var isAuthorizingPhotos = false
     @Published var isLoadingPhotos = false
     @Published var isReconcilingPhotosIndex = false
     @Published var metadataReport: MetadataGiveBackReport?
@@ -293,6 +335,7 @@ final class BackstageViewModel: ObservableObject {
     @Published var cullingColor: SidecarColor = .none
     @Published var cullingSelection = OwnerSelectionModel<String>()
     @Published var cullingScrollTargetID: String?
+    @Published var cullingKeyboardFocusRequest = UUID()
     @Published var cullingStates: [String: SidecarDecisionState] = [:]
     @Published var cullingHistory: [CullingHistoryEntry] = []
     @Published var cullingStatus = "Select indexed Photos and apply a culling decision."
@@ -303,7 +346,12 @@ final class BackstageViewModel: ObservableObject {
     @Published var galleryEditorialFilters: Set<GalleryEditorialFilter> = []
     @Published var galleryDeliveryFilters: Set<GalleryDeliveryFilter> = []
     @Published var gallerySourceFilters: Set<GallerySourceFilter> = [.available]
+    @Published var galleryRawBackingOnly = false
     @Published var galleryBurstsOnly = false
+    @Published var galleryDateFrom = ""
+    @Published var galleryDateTo = ""
+    @Published var galleryMegapixelComparison: CullingMegapixelComparison = .atLeast
+    @Published var galleryMegapixelValue = ""
     @Published var cullingWindowOffset = 0
     @Published var cullingWindowLimit = 200
     @Published var cullingThumbnails: [String: NSImage] = [:]
@@ -324,6 +372,7 @@ final class BackstageViewModel: ObservableObject {
     @Published var reviewMode: FixtureReviewMode = .full
     @Published var reviewStateFilters: Set<FixtureReviewStateFilter> = [.picked]
     @Published var reviewProposalAvailableOnly = false
+    @Published var reviewRawBackingOnly = false
     @Published var reviewMediaFilters: Set<CullingMediaFilter> = [.photos]
     @Published var reviewSearch = ""
     @Published var reviewWindowOffset = 0
@@ -333,35 +382,45 @@ final class BackstageViewModel: ObservableObject {
     @Published var reviewTitle = ""
     @Published var reviewKeywords = ""
     @Published var reviewCountry = ""
-    private var reviewCountrySuggestionSeedAssetID: String?
-    private var reviewCountrySuggestionSeedValue = ""
     @Published var reviewAIReasons: Set<String> = []
     @Published var reviewAINote = ""
     @Published var reviewLastAction: FixtureReviewAction = .approve
     @Published var reviewStatus = "Choose a fixture to load its unresolved picked photos."
     @Published private(set) var reviewLastTiming: [String: JSONValue] = [:]
     @Published var isRunningReview = false
+    @Published var externalEdit = BackstageExternalEditWorkflowState()
     @Published private(set) var reviewWasteBasketQueueing = false
     @Published private(set) var reviewWasteBasketPendingActionIDs: Set<String> = []
     @Published private(set) var reviewWasteBasketPendingActionID: String?
     @Published private(set) var reviewWasteBasketPendingAction: OwnerAction?
     @Published var reviewScrollTargetID: String?
     @Published var fixtureAIStatus: FixtureAIStatus?
+    private var reviewDraftsByFixture: [String: [String: ReviewMetadataDraft]] = [:]
     @Published var reviewProposalDrafts: [String: ReviewMetadataDraft] = [:]
     @Published var reviewProposalConflictIDs: Set<String> = []
     @Published var reviewVisualProposals: [String: VisualRepairProposal] = [:]
     @Published var visualRepairDefectCategories: Set<VisualRepairDefectCategory> = []
-    @Published var visualRepairStatus = "Production visual generation is not configured; comparison remains read-only."
+    @Published var visualRepairStatus = "Checking visual generator configuration…"
     @Published var isLoadingVisualRepairProposals = false
     @Published var reviewHistory: [ReviewHistoryEntry] = []
     @Published var aiProposalStatus = "AI runs only for explicitly requested photos."
+    @Published var reviewAIExecutionStatus = ""
+    @Published var isPerformingReviewAI = false
+    @Published var reviewAIProgress: [String: String] = [:]
+    @Published var reviewAIBatch: ReviewAIBatchState?
+    @Published var isApprovingReview = false
+    @Published var reviewAIRetry: ReviewAIWork?
+    var reviewAITask: Task<Void, Never>?
     @Published var isRunningAIPass = false
+    @Published private(set) var isCancellingAIPass = false
+    @Published private(set) var isLoadingAIProposals = false
     @Published var metadataAssetID = ""
     @Published var metadataTitle = ""
     @Published var metadataCaption = ""
     @Published var metadataKeywords = ""
     @Published var metadataBlacklist = ""
     @Published var metadataReviewStatus = "Metadata changes use audited Max actions."
+    @Published private(set) var isRunningMetadataReview = false
     @Published var metadataHistory: [MetadataHistoryEntry] = []
     @Published var metadataModelCatalog: [MetadataModelLadderRung] = MetadataModelLadderRung.catalog
     @Published var metadataModelLadder: [MetadataModelLadderRung] = MetadataModelLadderRung.defaultLadder
@@ -398,10 +457,16 @@ final class BackstageViewModel: ObservableObject {
     @Published var uploadRecoveryStatus = "Existing verified upload runs can be adopted explicitly."
     @Published var nativeUploadPlan: NativeUploadPlan?
     @Published var nativeUploadRun: NativeUploadRun?
+    @Published var nativeCatalogRecoveryPlan: NativeCatalogRecoveryPlan?
     @Published var isRunningNativePublication = false
+    @Published var isRunningCatalogRecovery = false
+    @Published var isDeployingPublicCatalog = false
+    @Published var isVerifyingPublicAccess = false
+    @Published var publicCatalogDeployment: PublicCatalogDeploymentReport?
     @Published var isCancellingNativePublication = false
     @Published var nativePublicationBatchNumber = 0
     @Published var nativePublicationBatchCount = 0
+    @Published var nativeUploadRenditionLabels: [String: String] = [:]
     @Published var nativeUploadThumbnails: [String: NSImage] = [:]
     @Published var nativeUploadStatus = "Choose a fixture to load its approved publication queue."
     @Published var photosSyncReport: PhotosSyncReport?
@@ -422,14 +487,19 @@ final class BackstageViewModel: ObservableObject {
     @Published var deliverableShareLink = ""
     @Published var publicationPlan: FixturePublicationPlan?
     @Published var publicationStatus = "Publication is a separate, explicit public-fixture gate."
-    @Published var updateState: BackstageUpdateState = .idle
-    private var nativePublicationCancellationRequested = false
+    @Published private var updateWorkflow = BackstageUpdateWorkflowState()
+    var updateState: BackstageUpdateState {
+        get { updateWorkflow.state }
+        set { updateWorkflow.replaceState(newValue) }
+    }
     private var didCheckOwnerWorkflowRecovery = false
     private var didStartAutomaticRecentPhotosDiscovery = false
     private var r2ReconciliationCancellationRequested = false
     private var terminationRequested = false
     private var aiPassMonitoringDetached = false
 
+    private let refundWorkflow: BackstageRefundWorkflow
+    private var refundObservation: AnyCancellable?
     let api: OwnerAPIClient
     let authenticationService: OwnerAuthenticationService
     let photoLibrary: any PhotoLibraryServing
@@ -442,74 +512,37 @@ final class BackstageViewModel: ObservableObject {
     let visualRepairService: VisualRepairProposalService
     let lifecycleService: LifecycleService
     let deliveryService: FixtureDeliveryService
-    let updateService: BackstageUpdateService
-    let updateInstaller: BackstageUpdateInstaller
+    let updateService: any BackstageUpdateServicing
+    let updateInstaller: any BackstageUpdateInstalling
+    let installedUpdateLauncher: any BackstageInstalledUpdateLaunching
     let installedRelease: BackstageReleaseIdentity
     private let pbeOwnerHost: any PBEOwnerHostServing
     private let workflowRecoveryStore: OwnerWorkflowRecoverySQLiteStore?
+    let sourceAvailabilityStore: OwnerPhotoAvailabilitySQLiteStore?
     private let currentImageSizeCache: (any OwnerCurrentImageSizeCaching)?
     private let currentEquipmentCache: (any OwnerCurrentEquipmentCaching)?
     private let equipmentBackfillStore: OwnerEquipmentBackfillSQLiteStore?
     private let customerPhotoLinks: (any CustomerPhotoLinkResolving)?
+    let externalEditJobStore: (any ExternalEditJobStoring)?
     private let openExternalURL: (URL) -> Bool
     private var pbeOwnerSessionToken = ""
     private var authenticationTask: Task<OwnerAuthenticationSnapshot, Never>?
     private var nativeEnrollmentTask: Task<Void, Never>?
     private var nativeEnrollmentHandoff: OwnerEnrollmentHandoff?
-    private(set) var hasPendingReviewMetadataAutosave = false
-    private var reviewMetadataAutosaveTask: Task<Void, Never>?
-    private var reviewMetadataAutosaveTaskToken: UUID?
-    private var reviewAIStatusRefreshTask: Task<Void, Never>?
+    var hasPendingReviewMetadataAutosave: Bool {
+        reviewWorkflow.hasPendingMetadataAutosave
+    }
     private var equipmentBackfillTask: Task<OwnerEquipmentBackfillReport, Error>?
-    private var cullingFilterTask: Task<Void, Never>?
-    private var cullingBackfillTask: Task<Void, Never>?
-    private var cullingThumbnailTasks: [String: Task<Void, Never>] = [:]
-    private var cullingThumbnailTaskTokens: [String: UUID] = [:]
-    private var cullingThumbnailTimeoutTasks: [String: Task<Void, Never>] = [:]
-    private var cullingThumbnailUpgradeTasks: [String: Task<Void, Never>] = [:]
-    private var cullingThumbnailUpgradeTaskTokens: [String: UUID] = [:]
     // Attempt once per idle/visibility interval, including failures. Completion
     // must advance the queue, not immediately resubmit the same first four IDs.
-    private var cullingThumbnailUpgradeAttempts = Set<String>()
-    private var cullingBasicThumbnails: [String: NSImage] = [:]
-    private var cullingThumbnailRecency: [String] = []
-    private var cullingThumbnailBackfillTask: Task<Void, Never>?
-    private var cullingThumbnailBackfillTaskToken: UUID?
-    private var pendingCurrentImageByteCounts: [String: Int64] = [:]
-    private var quickLookEquipmentByAssetID: [String: BackstageQuickLookEquipment] = [:]
-    private var currentImageSizeFlushTask: Task<Void, Never>?
-    private var thumbnailPreferredIdentifiers: [String: String] = [:]
-    private var lifecycleThumbnailTasks: [String: Task<Void, Never>] = [:]
-    private var lifecycleThumbnailTaskTokens: [String: UUID] = [:]
-    private var lifecycleThumbnailPreferredIdentifiers: [String: String] = [:]
-    private var lifecycleRestorePendingActions: [String: OwnerAction] = [:]
-    private var lifecycleRestorePendingActionOrder: [String] = []
-    private var locallyObservedLifecycleActions: [String: OwnerAction] = [:]
-    private var lifecycleRecoverableCount = 0
-    private var lifecycleTombstoneCount = 0
-    private var cullingWasteBasketPendingActions: [String: OwnerAction] = [:]
-    private var cullingWasteBasketPendingActionOrder: [String] = []
-    private var reviewWasteBasketPendingActions: [String: OwnerAction] = [:]
-    private var reviewWasteBasketPendingActionOrder: [String] = []
-    private var cullingStableWindowIndexes: [String: Int] = [:]
-    private var pendingGalleryRevealIDs: [String] = []
-    private var pendingGalleryRevealSource = ""
-    private var lifecycleMonitorTask: Task<Void, Never>?
-    private var cullingVisibleAssetIDs = Set<String>()
-    private var isCullingScrolling = false
-    private var shouldInjectNextCullingThumbnailFailure: Bool
-    private var controlledFailedCullingAssetID: String?
+    private var galleryWorkflow: BackstageGalleryWorkflowState
+    private var reviewWorkflow = BackstageReviewWorkflowState()
+    private var lifecycleUploadWorkflow = BackstageLifecycleUploadWorkflowState()
     private let cullingThumbnailTimeout: Duration
     private let cullingThumbnailUpgradeDelay: Duration
     private let cullingThumbnailBackfillDelay: Duration
     private let currentImageSizeFlushDelay: Duration
     private let activityRefreshTimeout: Duration
-    private var reviewThumbnailTasks: [String: Task<Void, Never>] = [:]
-    private var cullingWindowRequestSerial = 0
-    private var reviewWindowRequestSerial = 0
-    private var reviewAIStatusRefreshGeneration = 0
-    private var reviewAIAvailabilityToken = ""
-    private var reviewAIWindowRefreshPending = false
     private let preferences: UserDefaults
     private var fixtureSelectionCoordinator: FixtureSelectionCoordinator
     private static let selectedSectionPreferenceKey =
@@ -528,17 +561,174 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var canRunAIProposalPass: Bool {
-        guard !isRunningAIPass else { return false }
+        guard !isPhotosMaintenanceActive,
+              !isAIPassActive,
+              !isCancellingAIPass,
+              !isUpdateOperationInProgress,
+              !isExternalEditOperationInProgress,
+              !isRunningDelivery,
+              !isRunningNativePublication,
+              !isRunningR2Reconciliation else { return false }
         return (fixtureAIStatus?.requested ?? 0) > 0
     }
 
+    var isAIPassActive: Bool {
+        isPerformingReviewAI || isRunningAIPass || fixtureAIStatus?.active == true
+    }
+
+    var isUpdateOperationInProgress: Bool {
+        updateWorkflow.isOperationInProgress
+    }
+
+    var canPerformBackstageUpdateActions: Bool {
+        !isReconcilingPaidOrderRefund && !isPhotosMaintenanceActive
+            && !isAIPassActive
+            && !isCloudWorkflowActive
+            && !isExternalEditOperationInProgress
+    }
+
+    var isCloudWorkflowActive: Bool {
+        isRunningDelivery || isRunningNativePublication || isRunningR2Reconciliation || isVerifyingPublicAccess
+    }
+
+    var canStartCloudWorkflow: Bool {
+        !isPhotosMaintenanceActive && !isCloudWorkflowActive && !isAIPassActive && !isUpdateOperationInProgress
+            && !isExternalEditOperationInProgress
+    }
+
+    var isExternalEditOperationInProgress: Bool {
+        externalEdit.isOperationInProgress
+    }
+
+    var selectedReviewTouchesActiveExternalEdit: Bool {
+        externalEdit.selectionTouchesActiveJob(selectedReviewAssetIDs)
+    }
+
+    var isReviewMutationBlocked: Bool {
+        isApprovingReview || isPerformingReviewAI || isPhotosMaintenanceActive || isRunningReview || isExternalEditOperationInProgress || selectedReviewTouchesActiveExternalEdit
+    }
+
+    var canReceiveExternalEditReturn: Bool {
+        externalEdit.activeJob != nil && !isExternalEditOperationInProgress
+            && !isPhotosMaintenanceActive && !isCloudWorkflowActive
+            && !isAIPassActive && !isUpdateOperationInProgress
+    }
+
+    var canStartExternalEdit: Bool {
+        !isCloudWorkflowActive && !isAIPassActive && !isUpdateOperationInProgress
+            && !isPhotosMaintenanceActive
+            && !isRunningReview
+            && !isExternalEditOperationInProgress
+            && externalEdit.activeJob == nil
+            && !selectedReviewAssetIDs.isEmpty
+            && selectedReviewAssetIDs.allSatisfy { id in
+                reviewItems.first(where: { $0.id == id })?.mediaType == "photo"
+            }
+    }
+
+    var quickLookExternalEditActions: BackstageQuickLookExternalEditActions? {
+        guard let label = externalEdit.activeLabel else { return nil }
+        return BackstageQuickLookExternalEditActions(
+            label: label,
+            isBusy: isExternalEditOperationInProgress,
+            returnFinishedFile: { [weak self] in self?.chooseExternalEditReturn() },
+            showReturnFolder: { [weak self] in self?.revealExternalEditReturnFolder() },
+            chooseReturnFolder: { [weak self] in self?.chooseExternalEditReturnDirectory() },
+            cancel: { [weak self] in self?.requestCancelExternalEdit() }
+        )
+    }
+
+    var availableExternalEditors: [ExternalEditorProfile] {
+        let known = [
+            ("Lightroom Classic", "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app"),
+            ("Pixelmator Pro", "/Applications/Pixelmator Pro.app"),
+            ("Adobe Photoshop", "/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app"),
+            ("PaintShop Pro", "/Applications/PaintShop Pro.app"),
+        ]
+        var profiles: [ExternalEditorProfile] = known.compactMap { name, path in
+            guard FileManager.default.fileExists(atPath: path) else { return nil }
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            return ExternalEditorProfile(
+                name: name,
+                bundleIdentifier: Bundle(url: url)?.bundleIdentifier ?? "",
+                applicationURL: url
+            )
+        }
+        if let rememberedPath = UserDefaults.standard.string(forKey: "externalEditor.applicationPath"),
+           FileManager.default.fileExists(atPath: rememberedPath) {
+            let url = URL(fileURLWithPath: rememberedPath, isDirectory: true)
+            let remembered = ExternalEditorProfile(
+                name: UserDefaults.standard.string(forKey: "externalEditor.name")
+                    ?? url.deletingPathExtension().lastPathComponent,
+                bundleIdentifier: Bundle(url: url)?.bundleIdentifier ?? "",
+                applicationURL: url
+            )
+            if !profiles.contains(where: { $0.applicationURL == remembered.applicationURL }) {
+                profiles.insert(remembered, at: 0)
+            }
+        }
+        return profiles
+    }
+
+    var externalEditReturnDirectory: URL? {
+        guard let path = UserDefaults.standard.string(forKey: "externalEditor.returnDirectory"),
+              FileManager.default.fileExists(atPath: path) else {
+            return externalEdit.activeJob?.returnDirectory
+        }
+        return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    }
+
+    var canStartPublicCatalogDeployment: Bool {
+        guard let plan = nativeUploadPlan else { return false }
+        return canStartCloudWorkflow
+            && (plan.deploymentPendingCount + plan.deploymentFailedCount > 0)
+    }
+
+    var canVerifyPublicAccess: Bool {
+        canStartCloudWorkflow && !selectedFixtureID.isEmpty && (nativeUploadPlan?.mediaUploadedCount ?? 0) > 0
+    }
+
+    /// Latch in the button's synchronous handler, before creating the Task.
+    func startPublicAccessVerification() {
+        guard canVerifyPublicAccess else { return }
+        let fixtureID = selectedFixtureID
+        isVerifyingPublicAccess = true
+        isRunningDelivery = true
+        nativeUploadStatus = "Verifying up to 20 exact public preview pairs; no uploads or registrations…"
+        nativeUploadPlan?.publicAccessExpiresAt = nil
+        Task {
+            defer { isVerifyingPublicAccess = false; isRunningDelivery = false }
+            do {
+                let message = try await deliveryService.verifyPublicAccess(fixtureID: fixtureID)
+                let plan = try await deliveryService.nativeUploadPlan(fixtureID: fixtureID)
+                guard selectedFixtureID == fixtureID else { return }
+                nativeUploadPlan = plan
+                nativeUploadStatus = message
+            } catch {
+                guard selectedFixtureID == fixtureID else { return }
+                nativeUploadStatus = "Public access verification failed safely: \(userFacingMessage(for: error)). Uploads unchanged."
+            }
+        }
+    }
+
+    var isPhotoLibraryOperationInProgress: Bool {
+        isPhotosMaintenanceActive || isAuthorizingPhotos || isLoadingPhotos || isReconcilingPhotosIndex
+    }
+
+    var isMetadataReviewOperationInProgress: Bool {
+        isPhotosMaintenanceActive || isRunningMetadataReview || isRunningMetadata
+    }
+
+    var hasReviewMetadataAIDraft: Bool {
+        !reviewAIReasons.isEmpty || !reviewAINote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var hasReviewAIDraft: Bool {
-        !reviewAIReasons.isEmpty
-            || !reviewAINote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !visualRepairDefectCategories.isEmpty || hasReviewMetadataAIDraft
     }
 
     var canMarkReviewSelectionNeedsAI: Bool {
-        !isRunningReview && !selectedReviewAssetIDs.isEmpty && hasReviewAIDraft
+        !isReviewMutationBlocked && !selectedReviewAssetIDs.isEmpty && hasReviewAIDraft
     }
 
     var selectedFixturePath: [FixtureNode] {
@@ -550,7 +740,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var isFixtureChooserDisabled: Bool {
-        fixtureSelectionCoordinator.chooserDisabled
+        isPhotosMaintenanceActive || isVerifyingPublicAccess || fixtureSelectionCoordinator.chooserDisabled
             || fixtureSelectionOperationInFlight
             || isLaunchingPBEOwner
     }
@@ -586,6 +776,33 @@ final class BackstageViewModel: ObservableObject {
         VisualRepairScope.isREReview(path: fixtures.path(to: selectedFixtureID))
     }
 
+    /// Offer comparison only for a readable After belonging to this exact photo and source.
+    func renderedVisualRepairProposal(for item: FixtureReviewItem) -> VisualRepairProposal? {
+        guard isREReviewScope,
+              let proposal = reviewVisualProposals[item.id],
+              proposal.assetID == item.id,
+              proposal.fixtureID == selectedFixtureID,
+              !item.sourceVersionID.isEmpty,
+              proposal.status.isComparable,
+              !proposal.isGenerating,
+              proposal.derivedAvailable,
+              VisualRepairComparisonState.isRenderableReference(proposal.derivedReference),
+              let url = URL(string: proposal.derivedReference),
+              let image = NSImage(contentsOf: url), image.isValid else { return nil }
+        if proposal.sourceVersionID != item.sourceVersionID {
+            guard let job = try? externalEditJobStore?.visualRepairJob(proposalID: proposal.id),
+                  job.returnedSourceVersionID == item.sourceVersionID,
+                  job.sources.first?.sourceVersionID == proposal.sourceVersionID,
+                  let source = try? externalEditJobStore?.currentReturnedSource(assetID: item.id, fixtureID: selectedFixtureID),
+                  source.sourceVersionID == item.sourceVersionID else { return nil }
+            var rendered = proposal
+            rendered.derivedReference = source.fileURL.absoluteString
+            rendered.derivedSHA256 = source.checksumSHA256
+            return rendered
+        }
+        return proposal
+    }
+
     func visualRepairComparisonState(for item: FixtureReviewItem) -> VisualRepairComparisonState {
         let originalReference = item.sourceVersionID.isEmpty
             ? "immutable-source-asset://\(item.id)"
@@ -618,14 +835,20 @@ final class BackstageViewModel: ObservableObject {
         preferences: UserDefaults = .standard,
         pbeOwnerHost: (any PBEOwnerHostServing)? = nil,
         openExternalURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
-        updateService: BackstageUpdateService = BackstageUpdateService(),
-        updateInstaller: BackstageUpdateInstaller = BackstageUpdateInstaller(),
+        updateService: any BackstageUpdateServicing = BackstageUpdateService(),
+        updateInstaller: any BackstageUpdateInstalling = BackstageUpdateInstaller(),
+        installedUpdateLauncher: any BackstageInstalledUpdateLaunching = SystemBackstageInstalledUpdateLauncher(),
         authenticationService: OwnerAuthenticationService? = nil,
         fixtureService: FixtureWorkflowService? = nil,
+        deliveryService: FixtureDeliveryService? = nil,
+        visualRepairService: VisualRepairProposalService? = nil,
         lifecycleService: LifecycleService? = nil,
         workflowRecoveryStore: OwnerWorkflowRecoverySQLiteStore? = OwnerReviewDatabaseLocator()
             .resolve()
             .map(OwnerWorkflowRecoverySQLiteStore.init(databaseURL:)),
+        sourceAvailabilityStore: OwnerPhotoAvailabilitySQLiteStore? = OwnerReviewDatabaseLocator()
+            .resolve()
+            .map(OwnerPhotoAvailabilitySQLiteStore.init(databaseURL:)),
         currentImageSizeCache: (any OwnerCurrentImageSizeCaching)? = OwnerReviewDatabaseLocator()
             .resolve()
             .map { OwnerCurrentImageSizeSQLiteStore(databaseURL: $0) },
@@ -635,21 +858,27 @@ final class BackstageViewModel: ObservableObject {
         equipmentBackfillStore: OwnerEquipmentBackfillSQLiteStore? = OwnerReviewDatabaseLocator()
             .resolve()
             .map { OwnerEquipmentBackfillSQLiteStore(databaseURL: $0) },
+        externalEditJobStore: (any ExternalEditJobStoring)? = OwnerReviewDatabaseLocator()
+            .resolve()
+            .map { ExternalEditJobSQLiteStore(databaseURL: $0) },
         customerPhotoLinks: (any CustomerPhotoLinkResolving)? = OwnerReviewDatabaseLocator()
             .resolve()
             .map { CustomerPhotoLinkSQLiteStore(databaseURL: $0) },
         cullingThumbnailTimeout: Duration = .seconds(12),
-        cullingThumbnailUpgradeDelay: Duration = .seconds(1),
+        cullingThumbnailUpgradeDelay: Duration = .milliseconds(250),
         cullingThumbnailBackfillDelay: Duration = .milliseconds(350),
         currentImageSizeFlushDelay: Duration = .milliseconds(500),
         activityRefreshTimeout: Duration = .seconds(5),
+        isReadOnlyAccessibilitySmoke: Bool = false,
         injectNextCullingThumbnailFailure: Bool = ProcessInfo.processInfo.environment[
             "PBE_CULLING_PREVIEW_FAIL_ONCE"
         ] == "1"
     ) {
+        self.isReadOnlyAccessibilitySmoke = isReadOnlyAccessibilitySmoke
         self.preferences = preferences
         self.updateService = updateService
         self.updateInstaller = updateInstaller
+        self.installedUpdateLauncher = installedUpdateLauncher
         self.installedRelease = BackstageReleaseIdentity(bundle: Bundle.main)
         self.fixtureSelectionCoordinator = FixtureSelectionCoordinator(
             lastUsedFixtureID: preferences.string(forKey: Self.selectedFixturePreferenceKey)
@@ -669,17 +898,24 @@ final class BackstageViewModel: ObservableObject {
                 ? legacyPreviewVisibility
                 : preferences.bool(forKey: BackstagePanelPreferenceKey.reviewInspectorVisible)
         self.api = api
+        self.refundWorkflow = BackstageRefundWorkflow(api: api)
         self.authenticationService = authenticationService ?? OwnerAuthenticationService(api: api)
         self.photoLibrary = photoLibrary
+        self.galleryWorkflow = BackstageGalleryWorkflowState(
+            injectNextThumbnailFailure: injectNextCullingThumbnailFailure
+        )
         self.cullingThumbnailTimeout = cullingThumbnailTimeout
         self.cullingThumbnailUpgradeDelay = cullingThumbnailUpgradeDelay
         self.cullingThumbnailBackfillDelay = cullingThumbnailBackfillDelay
         self.currentImageSizeFlushDelay = currentImageSizeFlushDelay
         self.activityRefreshTimeout = activityRefreshTimeout
-        self.shouldInjectNextCullingThumbnailFailure = injectNextCullingThumbnailFailure
         self.previewIPCServer = BackstagePreviewIPCServer(photoLibrary: photoLibrary)
         self.photoAccess = photoLibrary.authorization()
-        let runner = OwnerActionRunner(api: api)
+        let jobAuthentication = self.authenticationService
+        let runner = OwnerActionRunner(api: api, waker: OnDemandOwnerActionWaker(
+            prepareOwnerSession: { await jobAuthentication.preparePhotosJobSession() },
+            ownerSnapshot: { await jobAuthentication.currentSnapshot() }
+        ))
         self.metadataService = MetadataGiveBackService(runner: runner)
         self.fixtureService = fixtureService ?? FixtureWorkflowService(
             runner: runner,
@@ -690,23 +926,48 @@ final class BackstageViewModel: ObservableObject {
         let decisionService = SidecarDecisionService(api: api)
         self.decisionService = decisionService
         self.metadataReviewService = MetadataReviewService(runner: runner)
-        self.visualRepairService = VisualRepairProposalService(
+        self.visualRepairService = visualRepairService ?? VisualRepairProposalService(
             runner: runner,
             connectorIdentity: LocalOwnerConnectorIdentity()
         )
         self.lifecycleService = lifecycleService ?? LifecycleService(runner: runner)
-        self.deliveryService = FixtureDeliveryService(runner: runner)
+        self.deliveryService = deliveryService ?? FixtureDeliveryService(runner: runner)
         self.pbeOwnerHost = pbeOwnerHost ?? PBEOwnerNativeHostService(
             api: api,
             photoLibrary: photoLibrary,
             sidecarDecisionService: decisionService
         )
         self.workflowRecoveryStore = workflowRecoveryStore
+        self.sourceAvailabilityStore = sourceAvailabilityStore
         self.currentImageSizeCache = currentImageSizeCache
         self.currentEquipmentCache = currentEquipmentCache
         self.equipmentBackfillStore = equipmentBackfillStore
+        self.externalEditJobStore = externalEditJobStore
         self.customerPhotoLinks = customerPhotoLinks
         self.openExternalURL = openExternalURL
+        restoreExternalEditJob()
+        bindRefundWorkflow()
+    }
+
+    private func restoreExternalEditJob() {
+        if let externalEditJobStore {
+            _ = try? externalEditJobStore.recoverInterruptedPreparation(now: Date())
+            self.externalEdit.activeJob = try? externalEditJobStore.activeJob()
+            if let job = self.externalEdit.activeJob {
+                self.externalEdit.status = "Editing \(job.sources.count.formatted()) photo\(job.sources.count == 1 ? "" : "s") in \(job.editor.name). Export the finished image, then return it to this job."
+            }
+        }
+    }
+
+    private func bindRefundWorkflow() {
+        refundWorkflow.recoverFailure = { [weak self] error in
+            guard let self else { return error.localizedDescription }
+            await self.presentAuthenticationFailureIfNeeded(error)
+            return self.userFacingMessage(for: error)
+        }
+        refundObservation = refundWorkflow.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     var canViewCustomerPhoto: Bool {
@@ -781,10 +1042,10 @@ final class BackstageViewModel: ObservableObject {
               byteCount > 0
         else { return }
         currentImageByteCounts[assetID] = byteCount
-        pendingCurrentImageByteCounts[assetID] = byteCount
+        galleryWorkflow.pendingCurrentImageByteCounts[assetID] = byteCount
         if persistPromptly {
-            currentImageSizeFlushTask?.cancel()
-            currentImageSizeFlushTask = nil
+            galleryWorkflow.currentImageSizeFlushTask?.cancel()
+            galleryWorkflow.currentImageSizeFlushTask = nil
             await flushCurrentImageByteCounts()
         } else {
             scheduleCurrentImageSizeFlush()
@@ -792,8 +1053,8 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func scheduleCurrentImageSizeFlush() {
-        guard currentImageSizeFlushTask == nil else { return }
-        currentImageSizeFlushTask = Task { [weak self] in
+        guard galleryWorkflow.currentImageSizeFlushTask == nil else { return }
+        galleryWorkflow.currentImageSizeFlushTask = Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: self.currentImageSizeFlushDelay)
             guard !Task.isCancelled else { return }
@@ -802,16 +1063,16 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func flushCurrentImageByteCounts() async {
-        currentImageSizeFlushTask = nil
-        guard let currentImageSizeCache, !pendingCurrentImageByteCounts.isEmpty else { return }
-        let values = pendingCurrentImageByteCounts
-        pendingCurrentImageByteCounts.removeAll()
+        galleryWorkflow.currentImageSizeFlushTask = nil
+        guard let currentImageSizeCache, !galleryWorkflow.pendingCurrentImageByteCounts.isEmpty else { return }
+        let values = galleryWorkflow.pendingCurrentImageByteCounts
+        galleryWorkflow.pendingCurrentImageByteCounts.removeAll()
         do {
             try await Task.detached(priority: .utility) {
                 try currentImageSizeCache.upsert(values, updatedAt: Date())
             }.value
         } catch {
-            pendingCurrentImageByteCounts.merge(values) { current, _ in current }
+            galleryWorkflow.pendingCurrentImageByteCounts.merge(values) { current, _ in current }
         }
     }
 
@@ -1087,12 +1348,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private var fixtureSelectionOperationInFlight: Bool {
-        isRunningFixture
+        isPerformingReviewAI || isPhotosMaintenanceActive || isLoadingFixturePolicy || isRunningFixture
             || isApplyingCullingDecision
             || isRunningReview
             || isRunningDelivery
             || isRunningMetadata
             || isRunningNativePublication
+            || isExternalEditOperationInProgress
     }
 
     private func publishFixtureSelection(persist: Bool) {
@@ -1106,21 +1368,21 @@ final class BackstageViewModel: ObservableObject {
             preferences.set(preferredFixtureID, forKey: Self.selectedFixturePreferenceKey)
         }
         if previousFixtureID != selectedFixtureID {
-            resetFixtureScopedViewState()
+            resetFixtureScopedViewState(previousFixtureID: previousFixtureID)
         }
     }
 
     /// Clears only transient views when scope changes. Durable workflow state
     /// remains untouched until the user invokes an explicit audited action.
-    private func resetFixtureScopedViewState() {
+    private func resetFixtureScopedViewState(previousFixtureID: String) {
         metadataReport = nil
         metadataGiveBackPlannedAssetIDs = nil
         metadataStatus = selectedFixtureID.isEmpty
             ? "Fixture-scoped metadata give-back is unavailable."
             : "Run a metadata plan for \(selectedFixtureBreadcrumb)."
-        cullingFilterTask?.cancel()
-        cullingBackfillTask?.cancel()
-        cullingWindowRequestSerial += 1
+        galleryWorkflow.filterTask?.cancel()
+        galleryWorkflow.backfillTask?.cancel()
+        galleryWorkflow.invalidateWindowRequests()
         cancelCullingThumbnailWork()
         cullingPool = nil
         fixtureCullingWindow = nil
@@ -1130,15 +1392,22 @@ final class BackstageViewModel: ObservableObject {
         selectedPhotoIDs = []
         photoPreview = nil
         cullingThumbnails = [:]
-        cullingThumbnailRecency.removeAll()
+        galleryWorkflow.thumbnailRecency.removeAll()
         cullingThumbnailFailures = [:]
         cullingStatus = selectedFixtureID.isEmpty
             ? "Fixture-scoped Culling is unavailable."
             : "Loading \(selectedFixtureBreadcrumb) for Culling…"
 
         preserveCurrentReviewDraft()
+        reviewDraftsByFixture[previousFixtureID] = reviewProposalDrafts
+        reviewProposalDrafts = reviewDraftsByFixture[selectedFixtureID] ?? [:]
+        reviewProposalConflictIDs = []
         cancelReviewMetadataAutosave()
-        reviewWindowRequestSerial += 1
+        reviewWorkflow.invalidateWindowRequests()
+        reviewWorkflow.thumbnailTasks.values.forEach { $0.cancel() }
+        reviewWorkflow.thumbnailTasks = [:]
+        reviewWorkflow.thumbnailTaskTokens = [:]
+        isLoadingVisualRepairProposals = false
         fixtureReviewWindow = nil
         reviewWindowOffset = 0
         reviewSelection.clear()
@@ -1147,6 +1416,7 @@ final class BackstageViewModel: ObservableObject {
         reviewStatus = selectedFixtureID.isEmpty
             ? "Fixture-scoped Review is unavailable."
             : "Loading \(selectedFixtureBreadcrumb) for Review…"
+        externalEdit.pendingReturns = []
 
         fixtureAssets = []
         selectedFixtureAssetIDs = []
@@ -1161,6 +1431,8 @@ final class BackstageViewModel: ObservableObject {
         nativeUploadPlan = nil
         nativeUploadRun = nil
         nativeUploadThumbnails = [:]
+        nativeUploadRenditionLabels = [:]
+        galleryWorkflow.basicThumbnails = [:]
         deliverables = []
         publicationPlan = nil
     }
@@ -1170,6 +1442,8 @@ final class BackstageViewModel: ObservableObject {
         switch selection ?? .overview {
         case .culling:
             await loadFixtureCullingWindow()
+        case .editReturns:
+            loadExternalEditReturns()
         case .review:
             await loadFixtureReviewWindow()
             await restoreLoadedAIProposalDrafts()
@@ -1192,98 +1466,98 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func checkForUpdates() async {
-        updateState = .checking
+        guard !isReadOnlyAccessibilitySmoke else { return }
+        guard canPerformBackstageUpdateActions, !isUpdateOperationInProgress else { return }
+        let existingVerifiedUpdate = updateWorkflow.existingVerifiedUpdate
+        let operationSerial = updateWorkflow.beginCheck()
         do {
             let check = try await updateService.check(current: installedRelease)
-            switch check.availability {
-            case .current:
-                updateState = .current(check.manifest)
-            case .updateAvailable:
-                updateState = .updateAvailable(check.manifest)
-            case .downgradeRejected:
-                updateState = .failed(
-                    message: BackstageUpdateError.downgradeRejected.localizedDescription,
-                    recovery: BackstageUpdateError.downgradeRejected.recoveryGuidance
-                )
-            case .incompatible:
-                let error = BackstageUpdateError.incompatible(
-                    "The cloud release is not compatible with this Backstage installation or Mac."
-                )
-                updateState = .failed(message: error.localizedDescription, recovery: error.recoveryGuidance)
+            if let manifest = updateWorkflow.resolveCheck(
+                check,
+                existingVerifiedUpdate: existingVerifiedUpdate,
+                serial: operationSerial
+            ) {
+                await downloadVerifiedUpdate(manifest: manifest)
             }
         } catch {
             let updateError = (error as? BackstageUpdateError)
                 ?? BackstageUpdateError.network(error.localizedDescription)
-            updateState = .failed(
-                message: updateError.localizedDescription,
-                recovery: updateError.recoveryGuidance
-            )
+            updateWorkflow.fail(updateError, serial: operationSerial)
         }
     }
 
     var shouldAutomaticallyCheckForUpdates: Bool {
-        switch updateState {
-        case .idle, .current, .updateAvailable, .failed:
-            true
-        case .checking, .downloading, .verified, .installing, .installed:
-            false
-        }
+        updateWorkflow.shouldAutomaticallyCheck(
+            canPerformActions: canPerformBackstageUpdateActions
+        )
     }
 
     func downloadVerifiedUpdate() async {
+        guard canPerformBackstageUpdateActions else { return }
         guard case let .updateAvailable(manifest) = updateState else { return }
-        updateState = .downloading(manifest, receivedBytes: 0, totalBytes: manifest.fileSize)
+        await downloadVerifiedUpdate(manifest: manifest)
+    }
+
+    private func downloadVerifiedUpdate(manifest: BackstageReleaseManifest) async {
+        guard canPerformBackstageUpdateActions else { return }
+        let operationSerial = updateWorkflow.beginDownload(manifest)
         do {
             let verified = try await updateService.downloadAndVerify(
                 current: installedRelease,
                 manifest: manifest
             ) { [weak self] received, total in
                 Task { @MainActor in
-                    guard let self,
-                          case let .downloading(activeManifest, _, _) = self.updateState,
-                          activeManifest == manifest else { return }
-                    self.updateState = .downloading(
-                        manifest,
+                    self?.updateWorkflow.recordDownloadProgress(
+                        manifest: manifest,
                         receivedBytes: received,
-                        totalBytes: total > 0 ? total : manifest.fileSize
+                        totalBytes: total,
+                        serial: operationSerial
                     )
                 }
             }
-            updateState = .verified(verified)
+            updateWorkflow.finishDownload(verified, serial: operationSerial)
         } catch {
             let updateError = (error as? BackstageUpdateError)
                 ?? BackstageUpdateError.downloadFailed(error.localizedDescription)
-            updateState = .failed(
-                message: updateError.localizedDescription,
-                recovery: updateError.recoveryGuidance
-            )
+            updateWorkflow.fail(updateError, serial: operationSerial)
         }
     }
 
-    func installVerifiedUpdate() async {
-        guard case let .verified(update) = updateState else { return }
-        updateState = .installing(update.manifest)
+    func installAndRunVerifiedUpdate() async {
+        guard canPerformBackstageUpdateActions else { return }
+        guard let operation = updateWorkflow.beginInstall() else { return }
         do {
             let installer = updateInstaller
             let receipt = try await Task.detached {
-                try installer.install(update)
+                try installer.install(operation.update)
             }.value
-            updateState = .installed(receipt)
+            updateWorkflow.finishInstall(receipt, serial: operation.serial)
+            do {
+                try await installedUpdateLauncher.launchAndTerminateCurrentApplication(
+                    at: receipt.installedBundleURL
+                )
+            } catch {
+                updateWorkflow.fail(
+                    message: "Backstage \(receipt.manifest.version) (\(receipt.manifest.build)) was installed, but macOS could not start it: \(error.localizedDescription)",
+                    recovery: "Open \(receipt.installedBundleURL.path) directly. The previous signed app remains available in the private rollback directory.",
+                    serial: operation.serial
+                )
+            }
         } catch {
             let updateError = (error as? BackstageUpdateError)
                 ?? BackstageUpdateError.installationFailed(error.localizedDescription)
-            updateState = .failed(
-                message: updateError.localizedDescription,
-                recovery: updateError.recoveryGuidance
-            )
+            updateWorkflow.fail(updateError, serial: operation.serial)
         }
     }
 
     func bootstrapAuthentication() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        authenticationStatus = "Checking this Mac's Keychain session…"
+        defer { isAuthenticating = false }
         await reconcileInterruptedOwnerWorkflows()
         photoAccess = photoLibrary.authorization()
-        isAuthenticating = true
-        defer { isAuthenticating = false }
         authentication = await ensuredAuthentication()
         switch authentication.phase {
         case .authenticated:
@@ -1339,6 +1613,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func startPreviewIPC() {
+        guard !isReadOnlyAccessibilitySmoke else { return }
         do {
             try previewIPCServer.start()
         } catch {
@@ -1347,14 +1622,24 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func authorizePhotosAccess() async {
+        guard !isAuthorizingPhotos else { return }
+        isAuthorizingPhotos = true
+        photoStatus = photoLibrary.authorization() == .notDetermined
+            ? "Requesting Photos access…"
+            : "Refreshing Photos access…"
+        defer { isAuthorizingPhotos = false }
         if photoLibrary.authorization() == .notDetermined {
             photoAccess = await photoLibrary.requestAuthorization()
         } else {
             refreshPhotosAccess()
         }
+        photoStatus = [.authorized, .limited].contains(photoAccess)
+            ? "Photos access is ready."
+            : "Photos access is unavailable. Allow Photos in System Settings, then retry."
     }
 
     func enroll() async {
+        guard !isAuthenticating else { return }
         let code = enrollmentCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else {
             authenticationStatus = "Paste the one-time enrollment code from Owner."
@@ -1376,18 +1661,20 @@ final class BackstageViewModel: ObservableObject {
 
     func setUpThisMac() {
         guard nativeEnrollmentTask == nil else { return }
+        isSettingUpThisMac = true
+        isAuthenticating = true
+        isCancellingMacSetup = false
+        authenticationStatus = "Preparing a private, five-minute enrollment handoff…"
         nativeEnrollmentTask = Task { [weak self] in
             await self?.runNativeEnrollment()
         }
     }
 
     private func runNativeEnrollment() async {
-        isSettingUpThisMac = true
-        isAuthenticating = true
-        authenticationStatus = "Preparing a private, five-minute enrollment handoff…"
         defer {
             isSettingUpThisMac = false
             isAuthenticating = false
+            isCancellingMacSetup = false
             nativeEnrollmentTask = nil
             nativeEnrollmentHandoff = nil
         }
@@ -1431,6 +1718,9 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func cancelMacSetup() {
+        guard isSettingUpThisMac, !isCancellingMacSetup else { return }
+        isCancellingMacSetup = true
+        authenticationStatus = "Cancelling Mac setup…"
         nativeEnrollmentTask?.cancel()
         if let nativeEnrollmentHandoff {
             Task { [authenticationService] in
@@ -1440,12 +1730,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func refreshOwnerDevices() async {
+        guard !isRefreshingOwnerDevices else { return }
         guard authentication.phase == .authenticated else {
             enrolledOwnerDevices = []
             ownerDeviceManagementStatus = "Enroll this Mac before managing device credentials."
             return
         }
         isRefreshingOwnerDevices = true
+        ownerDeviceManagementStatus = "Refreshing enrolled Macs…"
         defer { isRefreshingOwnerDevices = false }
         do {
             enrolledOwnerDevices = try await api.listOwnerDevices()
@@ -1472,18 +1764,44 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func confirmOwnerDeviceRevocation() {
-        guard let device = pendingOwnerDeviceRevocation else { return }
+        guard let device = pendingOwnerDeviceRevocation,
+              !isRefreshingOwnerDevices else { return }
         pendingOwnerDeviceRevocation = nil
+        isRefreshingOwnerDevices = true
+        ownerDeviceManagementStatus = "Revoking \(device.name)…"
         Task { await revokeOwnerDevice(device) }
     }
 
+    func startPaidOrderRefundPreview() {
+        guard !isUpdateOperationInProgress else { return }
+        refundWorkflow.startPaidOrderRefundPreview()
+    }
+
+    func previewPaidOrderRefund() async {
+        guard !isUpdateOperationInProgress else { return }
+        await refundWorkflow.previewPaidOrderRefund()
+    }
+
+    func requestPaidOrderRefundConfirmation() {
+        refundWorkflow.requestPaidOrderRefundConfirmation()
+    }
+
+    func cancelPaidOrderRefundConfirmation() {
+        refundWorkflow.cancelPaidOrderRefundConfirmation()
+    }
+
+    func confirmPaidOrderRefund() {
+        guard !isUpdateOperationInProgress else { return }
+        refundWorkflow.confirmPaidOrderRefund()
+    }
+
     private func revokeOwnerDevice(_ device: OwnerDevice) async {
-        isRefreshingOwnerDevices = true
         defer { isRefreshingOwnerDevices = false }
         do {
             _ = try await api.revokeOwnerDevice(id: device.id)
             if authentication.deviceId == device.id {
-                authentication = try await authenticationService.signOut()
+                await BackstagePhotosJobAuthority.shared.revokeAll()
+            authentication = try await authenticationService.signOut()
                 enrolledOwnerDevices = []
                 ownerDeviceManagementStatus = "This Mac was revoked and its local Keychain credential was removed."
                 authenticationStatus = "This Mac was revoked. Choose Set up this Mac to enroll it again."
@@ -1499,13 +1817,16 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func signOut() async {
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        authenticationStatus = "Signing out and removing this Mac's local Owner session…"
+        defer { isAuthenticating = false }
         cancelMacSetup()
         if pbeOwnerFixtureSession != nil {
             await endPBEOwnerSession(reason: "PBE Owner closed before sign-out.")
         }
-        isAuthenticating = true
-        defer { isAuthenticating = false }
         do {
+            await BackstagePhotosJobAuthority.shared.revokeAll()
             authentication = try await authenticationService.signOut()
             actions = []
             fixtures = []
@@ -1521,7 +1842,10 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func refreshActions() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
+        guard !isRefreshing else { return }
         isRefreshing = true
+        activityStatus = "Refreshing audited cloud activity…"
         defer { isRefreshing = false }
         guard await prepareAuthenticatedOperation() else { return }
         do {
@@ -1562,42 +1886,27 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func retainLocallyObservedLifecycleAction(_ action: OwnerAction) {
-        locallyObservedLifecycleActions[action.id] = action
+        lifecycleUploadWorkflow.retainLocallyObservedAction(action)
         actions = mergeLocallyObservedLifecycleActions(into: actions)
     }
 
     private func mergeLocallyObservedLifecycleActions(
         into fetched: [OwnerAction]
     ) -> [OwnerAction] {
-        var merged = fetched
-        for local in locallyObservedLifecycleActions.values {
-            if let index = merged.firstIndex(where: { $0.id == local.id }) {
-                let remote = merged[index]
-                let remoteUpdated = remote.updatedAt ?? remote.createdAt ?? Date.distantPast
-                let localUpdated = local.updatedAt ?? local.createdAt ?? Date.distantPast
-                if localUpdated >= remoteUpdated {
-                    merged[index] = local
-                }
-            } else {
-                merged.append(local)
-            }
-        }
-        return merged
-            .sorted {
-                ($0.updatedAt ?? $0.createdAt ?? Date.distantPast)
-                    > ($1.updatedAt ?? $1.createdAt ?? Date.distantPast)
-            }
-            .prefix(50)
-            .map { $0 }
+        lifecycleUploadWorkflow.mergingLocallyObservedActions(into: fetched)
     }
 
     func authorizeAndLoadPhotos() async {
+        guard !isPhotoLibraryOperationInProgress else { return }
         await authorizePhotosAccess()
+        guard [.authorized, .limited].contains(photoAccess) else { return }
         await refreshPhotos()
     }
 
-    func refreshPhotos() async {
-        guard !isLoadingPhotos else { return }
+    func refreshPhotos(allowDuringReconciliation: Bool = false) async {
+        guard !isPhotosMaintenanceActive, !isLoadingPhotos,
+              !isAuthorizingPhotos,
+              allowDuringReconciliation || !isReconcilingPhotosIndex else { return }
         photoAccess = photoLibrary.authorization()
         guard [.authorized, .limited].contains(photoAccess) else {
             photoStatus = "Photos access is required. Choose Allow Photos, then retry Refresh previews."
@@ -1614,14 +1923,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func reconcilePhotosLibraryIndex() async {
-        guard !isReconcilingPhotosIndex else { return }
-        guard await prepareAuthenticatedOperation() else { return }
+        guard !isReconcilingPhotosIndex, !isPhotosMaintenanceActive else { return }
         isReconcilingPhotosIndex = true
         photoStatus = "Reconciling the complete Photos library with Owner…"
         defer { isReconcilingPhotosIndex = false }
+        guard await prepareAuthenticatedOperation() else { return }
         do {
             let report = try await fixtureService.reconcilePhotosIndex(fullLibrary: true)
-            await refreshPhotos()
+            await refreshPhotos(allowDuringReconciliation: true)
             if hasCurrentCullingFixture, cullingPool == nil {
                 await loadFixtureCullingWindow()
             }
@@ -1640,6 +1949,10 @@ final class BackstageViewModel: ObservableObject {
                 parts.append("\(report.importedCount.formatted()) indexed")
             }
             parts.append("\(report.missingMarkedCount.formatted()) unavailable marked")
+            if report.persistentSync {
+                parts.append("\(report.recoveredCount.formatted()) previously unindexed recovered")
+                parts.append("PBB sync checkpoint saved")
+            }
             photoStatus = parts.joined(separator: " • ")
         } catch {
             await presentAuthenticationFailureIfNeeded(error)
@@ -1650,8 +1963,31 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func refreshPhotosAndRecentIndex() async {
-        await refreshPhotos()
-        await reconcileRecentPhotosIndex()
+        guard !isPhotoLibraryOperationInProgress else { return }
+        isReconcilingPhotosIndex = true
+        photoStatus = "Refreshing Gallery: checking Photos access…"
+        cullingStatus = "Refreshing Gallery sources…"
+        defer { isReconcilingPhotosIndex = false }
+        await refreshPhotos(allowDuringReconciliation: true)
+        guard [.authorized, .limited].contains(photoAccess) else {
+            cullingStatus = photoStatus
+            return
+        }
+        do {
+            let result = try await reconcileVisiblePhotoSources()
+            photoStatus = "Gallery sources checked. Syncing Apple Photos additions and changes…"
+            await discoverRecentPhotosIndex()
+            if hasCurrentCullingFixture, cullingPool == nil {
+                await loadFixtureCullingWindow(preservingVisibleWindow: true)
+            }
+            cullingStatus = "Refresh checked \(result.checked.formatted()) Gallery sources; \(result.unavailable.formatted()) unavailable. \(photoStatus)"
+        } catch is CancellationError {
+            photoStatus = "Gallery refresh cancelled."
+            cullingStatus = photoStatus
+        } catch {
+            photoStatus = "Gallery source check failed: \(userFacingMessage(for: error))"
+            cullingStatus = photoStatus
+        }
     }
 
     func discoverRecentPhotosAtStartupIfNeeded() async {
@@ -1665,14 +2001,28 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func reconcileRecentPhotosIndex() async {
-        guard !isReconcilingPhotosIndex else { return }
+        guard !isReconcilingPhotosIndex, !isPhotosMaintenanceActive else { return }
         guard [.authorized, .limited].contains(photoAccess) else { return }
-        guard await prepareAuthenticatedOperation() else { return }
         isReconcilingPhotosIndex = true
-        photoStatus = "Synchronizing recent Photos with the Owner index…"
+        photoStatus = "Syncing Apple Photos with PBB; checking the library and saved checkpoint…"
         defer { isReconcilingPhotosIndex = false }
+        await discoverRecentPhotosIndex()
+    }
+
+    private func discoverRecentPhotosIndex() async {
+        guard await prepareAuthenticatedOperation() else { return }
         do {
             let report = try await fixtureService.reconcilePhotosIndex()
+            if report.persistentSync {
+                photoStatus = [
+                    report.baselineSync ? "Complete Photos inventory synchronized" : "Photos changes synchronized",
+                    "\(report.importedCount.formatted()) indexed",
+                    "\(report.recoveredCount.formatted()) previously unindexed recovered",
+                    "\(report.missingMarkedCount.formatted()) unavailable marked",
+                    "PBB checkpoint saved",
+                ].joined(separator: " • ")
+                return
+            }
             photoStatus = [
                 "Recent Photos discovered",
                 "\(report.importedCount.formatted()) indexed",
@@ -1708,6 +2058,11 @@ final class BackstageViewModel: ObservableObject {
             )
             guard focusedCullingAssetID == id else { return }
             photoPreview = preview
+            await learnEquipment(
+                from: preview,
+                for: id,
+                allowICloudDownloads: true
+            )
             photoStatus = "Preview prepared from Photos without exporting the original."
         } catch {
             photoStatus = userFacingMessage(for: error)
@@ -1721,27 +2076,27 @@ final class BackstageViewModel: ObservableObject {
         priority: TaskPriority? = nil
     ) {
         guard !terminationRequested else { return }
-        if cullingThumbnailTasks[assetID]?.isCancelled == true {
-            cullingThumbnailTasks[assetID] = nil
-            cullingThumbnailTaskTokens[assetID] = nil
-            cullingThumbnailTimeoutTasks[assetID]?.cancel()
-            cullingThumbnailTimeoutTasks[assetID] = nil
+        if galleryWorkflow.thumbnailTasks[assetID]?.isCancelled == true {
+            galleryWorkflow.thumbnailTasks[assetID] = nil
+            galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+            galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+            galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
         }
         if let preferredIdentifier = preferredIdentifier?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !preferredIdentifier.isEmpty {
-            thumbnailPreferredIdentifiers[assetID] = preferredIdentifier
+            galleryWorkflow.thumbnailPreferredIdentifiers[assetID] = preferredIdentifier
         }
         guard cullingThumbnails[assetID] == nil,
-              cullingThumbnailTasks[assetID] == nil,
-              !(controlledFailedCullingAssetID == assetID && cullingThumbnailFailures[assetID] != nil)
+              galleryWorkflow.thumbnailTasks[assetID] == nil,
+              !(galleryWorkflow.controlledFailedAssetID == assetID && cullingThumbnailFailures[assetID] != nil)
         else { return }
-        let preferredIdentifier = thumbnailPreferredIdentifiers[assetID]
+        let preferredIdentifier = galleryWorkflow.thumbnailPreferredIdentifiers[assetID]
         let taskToken = UUID()
-        cullingThumbnailTaskTokens[assetID] = taskToken
+        galleryWorkflow.thumbnailTaskTokens[assetID] = taskToken
         let timeout = cullingThumbnailTimeout
-        cullingThumbnailTimeoutTasks[assetID]?.cancel()
-        cullingThumbnailTimeoutTasks[assetID] = Task { [weak self] in
+        galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTimeoutTasks[assetID] = Task { [weak self] in
             do {
                 try await Task.sleep(for: timeout)
             } catch {
@@ -1749,27 +2104,27 @@ final class BackstageViewModel: ObservableObject {
             }
             guard let self,
                   !Task.isCancelled,
-                  self.cullingThumbnailTaskTokens[assetID] == taskToken,
+                  self.galleryWorkflow.thumbnailTaskTokens[assetID] == taskToken,
                   self.cullingThumbnails[assetID] == nil
             else { return }
-            self.cullingThumbnailTasks[assetID]?.cancel()
-            self.cullingThumbnailTasks[assetID] = nil
-            self.cullingThumbnailTaskTokens[assetID] = nil
-            self.cullingThumbnailTimeoutTasks[assetID] = nil
+            self.galleryWorkflow.thumbnailTasks[assetID]?.cancel()
+            self.galleryWorkflow.thumbnailTasks[assetID] = nil
+            self.galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+            self.galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
             self.cullingThumbnailFailures[assetID] = .timedOut
         }
-        cullingThumbnailTasks[assetID] = Task(priority: priority) { [weak self] in
+        galleryWorkflow.thumbnailTasks[assetID] = Task(priority: priority) { [weak self] in
             guard let self else { return }
             defer {
-                if self.cullingThumbnailTaskTokens[assetID] == taskToken {
-                    self.cullingThumbnailTimeoutTasks[assetID]?.cancel()
-                    self.cullingThumbnailTimeoutTasks[assetID] = nil
-                    self.cullingThumbnailTaskTokens[assetID] = nil
-                    self.cullingThumbnailTasks[assetID] = nil
+                if self.galleryWorkflow.thumbnailTaskTokens[assetID] == taskToken {
+                    self.galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+                    self.galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
+                    self.galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+                    self.galleryWorkflow.thumbnailTasks[assetID] = nil
                 }
             }
             guard !Task.isCancelled,
-                  self.cullingThumbnailTaskTokens[assetID] == taskToken else { return }
+                  self.galleryWorkflow.thumbnailTaskTokens[assetID] == taskToken else { return }
             await self.loadThumbnail(
                 for: assetID,
                 preferredIdentifier: preferredIdentifier,
@@ -1782,24 +2137,22 @@ final class BackstageViewModel: ObservableObject {
         for assetID: String,
         preferredIdentifier: String? = nil
     ) {
-        if let preferredIdentifier = preferredIdentifier?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !preferredIdentifier.isEmpty {
-            lifecycleThumbnailPreferredIdentifiers[assetID] = preferredIdentifier
-        }
+        lifecycleUploadWorkflow.rememberPreferredIdentifier(
+            preferredIdentifier,
+            for: assetID
+        )
         guard lifecycleThumbnails[assetID] == nil,
-              lifecycleThumbnailTasks[assetID] == nil
+              lifecycleUploadWorkflow.thumbnailTasks[assetID] == nil
         else { return }
-        let preferredIdentifier = lifecycleThumbnailPreferredIdentifiers[assetID]
-        let taskToken = UUID()
-        lifecycleThumbnailTaskTokens[assetID] = taskToken
-        lifecycleThumbnailTasks[assetID] = Task { [weak self] in
+        let preferredIdentifier = lifecycleUploadWorkflow.thumbnailPreferredIdentifiers[assetID]
+        let taskToken = lifecycleUploadWorkflow.beginThumbnailTask(for: assetID)
+        lifecycleUploadWorkflow.thumbnailTasks[assetID] = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.lifecycleThumbnailTaskTokens[assetID] == taskToken {
-                    self.lifecycleThumbnailTaskTokens[assetID] = nil
-                    self.lifecycleThumbnailTasks[assetID] = nil
-                }
+                self.lifecycleUploadWorkflow.finishThumbnailTask(
+                    for: assetID,
+                    token: taskToken
+                )
             }
             await self.loadLifecycleThumbnail(
                 for: assetID,
@@ -1814,7 +2167,7 @@ final class BackstageViewModel: ObservableObject {
     ) async {
         guard lifecycleThumbnails[assetID] == nil else { return }
         let preferredIdentifier = preferredIdentifier
-            ?? lifecycleThumbnailPreferredIdentifiers[assetID]
+            ?? lifecycleUploadWorkflow.thumbnailPreferredIdentifiers[assetID]
         var lastFailure = CullingThumbnailFailure.previewUnavailable
         for attempt in 0..<3 {
             guard !Task.isCancelled else { return }
@@ -1834,6 +2187,12 @@ final class BackstageViewModel: ObservableObject {
                 }
                 lifecycleThumbnails[assetID] = image
                 lifecycleThumbnailFailures.removeValue(forKey: assetID)
+                await learnEquipment(
+                    from: preview,
+                    for: assetID,
+                    preferredIdentifier: preferredIdentifier,
+                    allowICloudDownloads: false
+                )
                 return
             } catch {
                 lastFailure = CullingThumbnailFailure(error: error)
@@ -1851,20 +2210,24 @@ final class BackstageViewModel: ObservableObject {
         preferredIdentifier: String? = nil
     ) {
         guard lifecycleThumbnails[assetID] == nil else { return }
-        lifecycleThumbnailTasks[assetID]?.cancel()
-        lifecycleThumbnailTasks[assetID] = nil
-        lifecycleThumbnailTaskTokens[assetID] = nil
+        lifecycleUploadWorkflow.cancelThumbnailTask(for: assetID)
         lifecycleThumbnailFailures.removeValue(forKey: assetID)
         requestLifecycleThumbnail(
             for: assetID,
             preferredIdentifier: preferredIdentifier
-                ?? lifecycleThumbnailPreferredIdentifiers[assetID]
+                ?? lifecycleUploadWorkflow.thumbnailPreferredIdentifiers[assetID]
         )
     }
 
     func cullingAssetDidAppear(_ asset: FixtureAsset) {
         guard !asset.id.isEmpty, !terminationRequested else { return }
-        cullingVisibleAssetIDs.insert(asset.id)
+        let isNewlyVisible = galleryWorkflow.visibleAssetIDs.insert(asset.id).inserted
+        if isNewlyVisible {
+            // Foreground cards always outrank the 2,000-item utility backfill.
+            // Otherwise the backfill can occupy Photos while every card the
+            // user is looking at remains on its 180px placeholder.
+            cancelCullingThumbnailBackfill()
+        }
         touchCullingThumbnail(asset.id)
         requestThumbnail(for: asset.id, preferredIdentifier: asset.photoLibraryIdentifier)
         scheduleThumbnailUpgrade(for: asset.id)
@@ -1872,114 +2235,134 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func cullingAssetDidDisappear(_ assetID: String) {
-        cullingVisibleAssetIDs.remove(assetID)
-        cullingThumbnailTasks[assetID]?.cancel()
-        cullingThumbnailTasks.removeValue(forKey: assetID)
-        cullingThumbnailTaskTokens.removeValue(forKey: assetID)
-        cullingThumbnailTimeoutTasks[assetID]?.cancel()
-        cullingThumbnailTimeoutTasks.removeValue(forKey: assetID)
+        galleryWorkflow.visibleAssetIDs.remove(assetID)
+        galleryWorkflow.thumbnailTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTasks.removeValue(forKey: assetID)
+        galleryWorkflow.thumbnailTaskTokens.removeValue(forKey: assetID)
+        galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTimeoutTasks.removeValue(forKey: assetID)
         cancelCullingThumbnailUpgrade(for: assetID)
         // Keep a completed idle high-resolution upgrade in the bounded cache.
         // Only in-flight work is cancelled when a card leaves the viewport;
         // an explicit Gallery/work cancellation can still downgrade it.
-        cullingThumbnailUpgradeAttempts.remove(assetID)
-        scheduleVisibleThumbnailUpgrades()
+        galleryWorkflow.thumbnailUpgradeAttempts.remove(assetID)
+        scheduleVisibleThumbnailUpgrades(after: .zero)
     }
 
     func cullingScrollPhaseChanged(isScrolling: Bool) {
-        isCullingScrolling = isScrolling
+        galleryWorkflow.isScrolling = isScrolling
         guard !terminationRequested else { return }
         guard !isScrolling else {
-            let tasks = Array(cullingThumbnailUpgradeTasks.values)
-            cullingThumbnailUpgradeTasks.removeAll()
-            cullingThumbnailUpgradeTaskTokens.removeAll()
+            let tasks = Array(galleryWorkflow.thumbnailUpgradeTasks.values)
+            galleryWorkflow.thumbnailUpgradeTasks.removeAll()
+            galleryWorkflow.thumbnailUpgradeTaskTokens.removeAll()
             tasks.forEach { $0.cancel() }
-            cullingThumbnailUpgradeAttempts = Set(cullingBasicThumbnails.keys)
+            galleryWorkflow.thumbnailUpgradeAttempts = Set(galleryWorkflow.basicThumbnails.keys)
             cancelCullingThumbnailBackfill()
             return
         }
         // An idle backfill request may have been cancelled while its card
         // stayed on-screen. Restart the base request without needing a reappear.
-        for assetID in cullingVisibleAssetIDs where cullingThumbnailFailures[assetID] == nil {
+        for assetID in galleryWorkflow.visibleAssetIDs where cullingThumbnailFailures[assetID] == nil {
             requestThumbnail(for: assetID)
         }
-        scheduleVisibleThumbnailUpgrades()
+        cancelCullingThumbnailBackfill()
+        scheduleVisibleThumbnailUpgrades(after: .zero)
         scheduleCullingThumbnailBackfill()
     }
 
-    private func scheduleThumbnailUpgrade(for assetID: String) {
+    private func scheduleThumbnailUpgrade(
+        for assetID: String,
+        after delay: Duration? = nil
+    ) {
         guard !terminationRequested,
-              cullingThumbnailUpgradeTasks[assetID] == nil,
-              !cullingThumbnailUpgradeAttempts.contains(assetID),
-              cullingThumbnailUpgradeTasks.count
+              galleryWorkflow.thumbnailUpgradeTasks[assetID] == nil,
+              !galleryWorkflow.thumbnailUpgradeAttempts.contains(assetID),
+              galleryWorkflow.thumbnailUpgradeTasks.count
                 < Self.cullingThumbnailUpgradeConcurrencyLimit,
-              cullingVisibleAssetIDs.contains(assetID),
-              !isCullingScrolling,
-              cullingBasicThumbnails[assetID] == nil,
+              galleryWorkflow.visibleAssetIDs.contains(assetID),
+              !galleryWorkflow.isScrolling,
+              galleryWorkflow.basicThumbnails[assetID] == nil,
               cullingThumbnails[assetID] != nil
         else { return }
-        cullingThumbnailUpgradeAttempts.insert(assetID)
+        galleryWorkflow.thumbnailUpgradeAttempts.insert(assetID)
         let taskToken = UUID()
-        cullingThumbnailUpgradeTaskTokens[assetID] = taskToken
-        cullingThumbnailUpgradeTasks[assetID] = Task { [weak self] in
+        let delay = delay ?? cullingThumbnailUpgradeDelay
+        galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] = taskToken
+        galleryWorkflow.thumbnailUpgradeTasks[assetID] = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.cullingThumbnailUpgradeTaskTokens[assetID] == taskToken {
-                    self.cullingThumbnailUpgradeTaskTokens[assetID] = nil
-                    self.cullingThumbnailUpgradeTasks[assetID] = nil
-                    self.scheduleVisibleThumbnailUpgrades()
+                if self.galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] == taskToken {
+                    self.galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] = nil
+                    self.galleryWorkflow.thumbnailUpgradeTasks[assetID] = nil
+                    self.scheduleVisibleThumbnailUpgrades(after: .zero)
+                    self.scheduleCullingThumbnailBackfill()
                 }
             }
-            try? await Task.sleep(for: self.cullingThumbnailUpgradeDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled,
-                  self.cullingThumbnailUpgradeTaskTokens[assetID] == taskToken,
-                  self.cullingVisibleAssetIDs.contains(assetID),
-                  !self.isCullingScrolling,
-                  self.cullingBasicThumbnails[assetID] == nil,
+                  self.galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] == taskToken,
+                  self.galleryWorkflow.visibleAssetIDs.contains(assetID),
+                  !self.galleryWorkflow.isScrolling,
+                  self.galleryWorkflow.basicThumbnails[assetID] == nil,
                   self.cullingThumbnails[assetID] != nil
             else { return }
             await self.upgradeThumbnail(for: assetID, taskToken: taskToken)
         }
     }
 
-    private func scheduleVisibleThumbnailUpgrades() {
-        guard !isCullingScrolling else { return }
-        for assetID in cullingVisibleAssetIDs.sorted() {
-            guard cullingThumbnailUpgradeTasks.count
+    private func scheduleVisibleThumbnailUpgrades(after delay: Duration? = nil) {
+        guard !galleryWorkflow.isScrolling else { return }
+        for assetID in galleryWorkflow.visibleAssetIDs.sorted() {
+            guard galleryWorkflow.thumbnailUpgradeTasks.count
                 < Self.cullingThumbnailUpgradeConcurrencyLimit
             else { break }
-            scheduleThumbnailUpgrade(for: assetID)
+            scheduleThumbnailUpgrade(for: assetID, after: delay)
+        }
+    }
+
+    private var visibleThumbnailWorkIsPending: Bool {
+        galleryWorkflow.visibleAssetIDs.contains { assetID in
+            cullingThumbnails[assetID] == nil
+                || galleryWorkflow.thumbnailUpgradeTasks[assetID] != nil
+                || !galleryWorkflow.thumbnailUpgradeAttempts.contains(assetID)
         }
     }
 
     private func cancelCullingThumbnailUpgrade(for assetID: String) {
-        cullingThumbnailUpgradeTaskTokens[assetID] = nil
-        cullingThumbnailUpgradeTasks[assetID]?.cancel()
-        cullingThumbnailUpgradeTasks[assetID] = nil
+        galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] = nil
+        galleryWorkflow.thumbnailUpgradeTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailUpgradeTasks[assetID] = nil
     }
 
     private func scheduleCullingThumbnailBackfill() {
-        guard !terminationRequested, !isCullingScrolling,
-              !cullingVisibleAssetIDs.isEmpty,
-              cullingThumbnailBackfillTask == nil else { return }
-        let assets = cullingThumbnailBackfillAssets.filter {
+        guard !terminationRequested, !galleryWorkflow.isScrolling,
+              cullingSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !galleryWorkflow.visibleAssetIDs.isEmpty,
+              !visibleThumbnailWorkIsPending,
+              galleryWorkflow.thumbnailBackfillTask == nil else { return }
+        let assets = galleryWorkflow.thumbnailBackfillAssets(
+            cullingAssets: cullingAssets,
+            libraryItems: libraryItems,
+            limit: Self.cullingThumbnailBackfillAssetLimit
+        ).filter {
             cullingThumbnails[$0.id] == nil && cullingThumbnailFailures[$0.id] == nil
         }
         guard !assets.isEmpty else { return }
         let taskToken = UUID()
-        cullingThumbnailBackfillTaskToken = taskToken
-        cullingThumbnailBackfillTask = Task(priority: .utility) { [weak self] in
+        galleryWorkflow.thumbnailBackfillTaskToken = taskToken
+        galleryWorkflow.thumbnailBackfillTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer {
-                if self.cullingThumbnailBackfillTaskToken == taskToken {
-                    self.cullingThumbnailBackfillTaskToken = nil
-                    self.cullingThumbnailBackfillTask = nil
+                if self.galleryWorkflow.thumbnailBackfillTaskToken == taskToken {
+                    self.galleryWorkflow.thumbnailBackfillTaskToken = nil
+                    self.galleryWorkflow.thumbnailBackfillTask = nil
                 }
             }
             try? await Task.sleep(for: self.cullingThumbnailBackfillDelay)
             guard !Task.isCancelled,
-                  self.cullingThumbnailBackfillTaskToken == taskToken,
-                  !self.isCullingScrolling
+                  self.galleryWorkflow.thumbnailBackfillTaskToken == taskToken,
+                  !self.galleryWorkflow.isScrolling
             else { return }
 
             var nextIndex = 0
@@ -1997,8 +2380,8 @@ final class BackstageViewModel: ObservableObject {
                 }
                 while await group.next() != nil {
                     guard !Task.isCancelled,
-                          self.cullingThumbnailBackfillTaskToken == taskToken,
-                          !self.isCullingScrolling
+                          self.galleryWorkflow.thumbnailBackfillTaskToken == taskToken,
+                          !self.galleryWorkflow.isScrolling
                     else {
                         group.cancelAll()
                         return
@@ -2017,37 +2400,15 @@ final class BackstageViewModel: ObservableObject {
         }
     }
 
-    private var cullingThumbnailBackfillAssets: [FixtureAsset] {
-        let currentAssets = cullingAssets
-        let visible = currentAssets.filter { cullingVisibleAssetIDs.contains($0.id) }
-        let remaining = currentAssets.filter { !cullingVisibleAssetIDs.contains($0.id) }
-        let loadedPhotos = libraryItems
-            .filter { !$0.mediaType.lowercased().contains("video") }
-            .map {
-                FixtureAsset(
-                    id: $0.id,
-                    title: "",
-                    filename: $0.filename,
-                    mediaType: $0.mediaType
-                )
-            }
-
-        var seen = Set<String>()
-        let ordered = (visible + remaining + loadedPhotos).filter { asset in
-            !asset.id.isEmpty && seen.insert(asset.id).inserted
-        }
-        return Array(ordered.prefix(Self.cullingThumbnailBackfillAssetLimit))
-    }
-
     private func backfillCullingThumbnail(
         for asset: FixtureAsset,
         taskToken: UUID
     ) async {
-        guard cullingThumbnailBackfillTaskToken == taskToken,
+        guard galleryWorkflow.thumbnailBackfillTaskToken == taskToken,
               !Task.isCancelled,
-              !isCullingScrolling,
+              !galleryWorkflow.isScrolling,
               cullingThumbnails[asset.id] == nil,
-              cullingThumbnailTasks[asset.id] == nil,
+              galleryWorkflow.thumbnailTasks[asset.id] == nil,
               cullingThumbnailFailures[asset.id] == nil
         else { return }
         // Use the same deduplication, timeout and retry path as a visible card.
@@ -2057,7 +2418,7 @@ final class BackstageViewModel: ObservableObject {
             preferredIdentifier: asset.photoLibraryIdentifier,
             priority: .utility
         )
-        guard let task = cullingThumbnailTasks[asset.id] else { return }
+        guard let task = galleryWorkflow.thumbnailTasks[asset.id] else { return }
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -2066,28 +2427,28 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func cancelCullingThumbnailBackfill() {
-        cullingThumbnailBackfillTaskToken = nil
-        cullingThumbnailBackfillTask?.cancel()
-        cullingThumbnailBackfillTask = nil
+        galleryWorkflow.thumbnailBackfillTaskToken = nil
+        galleryWorkflow.thumbnailBackfillTask?.cancel()
+        galleryWorkflow.thumbnailBackfillTask = nil
     }
 
     private func upgradeThumbnail(for assetID: String, taskToken: UUID) async {
         for attempt in 0..<3 {
             guard !Task.isCancelled,
-                  cullingThumbnailUpgradeTaskTokens[assetID] == taskToken,
-                  cullingVisibleAssetIDs.contains(assetID),
-                  !isCullingScrolling
+                  galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] == taskToken,
+                  galleryWorkflow.visibleAssetIDs.contains(assetID),
+                  !galleryWorkflow.isScrolling
             else { return }
             do {
                 let preview = try await cullingPreviewForAsset(
                     forAssetID: assetID,
-                    preferredIdentifier: thumbnailPreferredIdentifiers[assetID],
+                    preferredIdentifier: galleryWorkflow.thumbnailPreferredIdentifiers[assetID],
                     maxPixelSize: Self.cullingThumbnailUpgradePixelSize
                 )
                 guard !Task.isCancelled,
-                      cullingThumbnailUpgradeTaskTokens[assetID] == taskToken,
-                      cullingVisibleAssetIDs.contains(assetID),
-                      !isCullingScrolling
+                      galleryWorkflow.thumbnailUpgradeTaskTokens[assetID] == taskToken,
+                      galleryWorkflow.visibleAssetIDs.contains(assetID),
+                      !galleryWorkflow.isScrolling
                 else { return }
                 guard let image = NSImage(data: preview.jpegData) else {
                     if attempt < 2 {
@@ -2096,8 +2457,14 @@ final class BackstageViewModel: ObservableObject {
                     }
                     return
                 }
-                cullingBasicThumbnails[assetID] = cullingThumbnails[assetID]
+                galleryWorkflow.basicThumbnails[assetID] = cullingThumbnails[assetID]
                 cullingThumbnails[assetID] = image
+                await learnEquipment(
+                    from: preview,
+                    for: assetID,
+                    preferredIdentifier: galleryWorkflow.thumbnailPreferredIdentifiers[assetID],
+                    allowICloudDownloads: false
+                )
                 await learnCurrentImageByteCount(
                     from: preview,
                     for: assetID,
@@ -2123,14 +2490,14 @@ final class BackstageViewModel: ObservableObject {
         preferRenderedJPEG: Bool = false
     ) async {
         guard cullingThumbnails[assetID] == nil else { return }
-        if shouldInjectNextCullingThumbnailFailure {
-            shouldInjectNextCullingThumbnailFailure = false
-            controlledFailedCullingAssetID = assetID
+        if galleryWorkflow.shouldInjectNextThumbnailFailure {
+            galleryWorkflow.shouldInjectNextThumbnailFailure = false
+            galleryWorkflow.controlledFailedAssetID = assetID
             cullingThumbnailFailures[assetID] = .previewUnavailable
             cullingStatus = "Controlled preview failure ready. Retry this card; no culling decision changed."
             return
         }
-        let preferredIdentifier = preferredIdentifier ?? thumbnailPreferredIdentifiers[assetID]
+        let preferredIdentifier = preferredIdentifier ?? galleryWorkflow.thumbnailPreferredIdentifiers[assetID]
         var lastFailure = CullingThumbnailFailure.previewUnavailable
         for attempt in 0..<3 {
             guard !Task.isCancelled else { return }
@@ -2161,6 +2528,12 @@ final class BackstageViewModel: ObservableObject {
                 cacheCullingThumbnail(image, for: assetID)
                 cullingThumbnailFailures.removeValue(forKey: assetID)
                 scheduleThumbnailUpgrade(for: assetID)
+                await learnEquipment(
+                    from: preview,
+                    for: assetID,
+                    preferredIdentifier: preferredIdentifier,
+                    allowICloudDownloads: false
+                )
                 return
             } catch {
                 lastFailure = CullingThumbnailFailure(error: error)
@@ -2175,18 +2548,18 @@ final class BackstageViewModel: ObservableObject {
 
     func retryThumbnail(for assetID: String, preferredIdentifier: String? = nil) {
         guard cullingThumbnails[assetID] == nil else { return }
-        if controlledFailedCullingAssetID == assetID {
-            controlledFailedCullingAssetID = nil
+        if galleryWorkflow.controlledFailedAssetID == assetID {
+            galleryWorkflow.controlledFailedAssetID = nil
         }
-        cullingThumbnailTasks[assetID]?.cancel()
-        cullingThumbnailTasks[assetID] = nil
-        cullingThumbnailTaskTokens[assetID] = nil
-        cullingThumbnailTimeoutTasks[assetID]?.cancel()
-        cullingThumbnailTimeoutTasks[assetID] = nil
+        galleryWorkflow.thumbnailTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTasks[assetID] = nil
+        galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+        galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
         cullingThumbnailFailures.removeValue(forKey: assetID)
         requestThumbnail(
             for: assetID,
-            preferredIdentifier: preferredIdentifier ?? thumbnailPreferredIdentifiers[assetID]
+            preferredIdentifier: preferredIdentifier ?? galleryWorkflow.thumbnailPreferredIdentifiers[assetID]
         )
     }
 
@@ -2195,95 +2568,77 @@ final class BackstageViewModel: ObservableObject {
         // background replenishment evict a card the user is looking at.
         while cullingThumbnails[assetID] == nil,
               cullingThumbnails.count >= Self.cullingThumbnailBackfillAssetLimit {
-            let oldest = cullingThumbnailRecency.first {
-                cullingThumbnails[$0] != nil && !cullingVisibleAssetIDs.contains($0)
+            let oldest = galleryWorkflow.thumbnailRecency.first {
+                cullingThumbnails[$0] != nil && !galleryWorkflow.visibleAssetIDs.contains($0)
             } ?? cullingThumbnails.keys.sorted().first {
-                !cullingVisibleAssetIDs.contains($0)
+                !galleryWorkflow.visibleAssetIDs.contains($0)
             }
             guard let oldest else { return }
             cullingThumbnails.removeValue(forKey: oldest)
-            cullingThumbnailRecency.removeAll { $0 == oldest }
-            cullingBasicThumbnails.removeValue(forKey: oldest)
-            cullingThumbnailUpgradeAttempts.remove(oldest)
+            galleryWorkflow.thumbnailRecency.removeAll { $0 == oldest }
+            galleryWorkflow.basicThumbnails.removeValue(forKey: oldest)
+            galleryWorkflow.thumbnailUpgradeAttempts.remove(oldest)
         }
         cullingThumbnails[assetID] = image
         touchCullingThumbnail(assetID)
     }
 
     private func touchCullingThumbnail(_ assetID: String) {
-        cullingThumbnailRecency.removeAll { $0 == assetID }
+        galleryWorkflow.thumbnailRecency.removeAll { $0 == assetID }
         if cullingThumbnails[assetID] != nil {
-            cullingThumbnailRecency.append(assetID)
+            galleryWorkflow.thumbnailRecency.append(assetID)
         }
     }
 
     private func restoreBasicCullingThumbnail(for assetID: String) {
-        if let basic = cullingBasicThumbnails.removeValue(forKey: assetID),
+        if let basic = galleryWorkflow.basicThumbnails.removeValue(forKey: assetID),
            cullingThumbnails[assetID] != nil {
             cullingThumbnails[assetID] = basic
         }
     }
 
     private func recoverCullingThumbnail(_ image: NSImage, for assetID: String) {
-        cullingThumbnailTasks[assetID]?.cancel()
-        cullingThumbnailTasks[assetID] = nil
-        cullingThumbnailTaskTokens[assetID] = nil
-        cullingThumbnailTimeoutTasks[assetID]?.cancel()
-        cullingThumbnailTimeoutTasks[assetID] = nil
+        galleryWorkflow.thumbnailTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTasks[assetID] = nil
+        galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+        galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
         cullingThumbnailFailures.removeValue(forKey: assetID)
         // Quick Look can return a 4000px image. Do not retain that full image
         // in a working set sized for 2000 ordinary thumbnails.
-        cacheCullingThumbnail(Self.basicThumbnail(from: image), for: assetID)
-    }
-
-    static func basicThumbnail(from image: NSImage) -> NSImage {
-        let longest = max(image.size.width, image.size.height)
-        guard longest > 180 else { return image }
-        let scale = 180 / longest
-        let width = max(1, Int(image.size.width * scale))
-        let height = max(1, Int(image.size.height * scale))
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return image }
-        let size = NSSize(width: width, height: height)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.imageInterpolation = .high
-        image.draw(in: NSRect(origin: .zero, size: size))
-        NSGraphicsContext.restoreGraphicsState()
-        let thumbnail = NSImage(size: size)
-        thumbnail.addRepresentation(bitmap)
-        return thumbnail
+        cacheCullingThumbnail(
+            BackstageGalleryWorkflowState.basicThumbnail(from: image),
+            for: assetID
+        )
     }
 
     func cancelCullingThumbnailWork() {
-        cullingThumbnailTasks.values.forEach { $0.cancel() }
-        cullingThumbnailTasks.removeAll()
-        cullingThumbnailTaskTokens.removeAll()
-        cullingThumbnailTimeoutTasks.values.forEach { $0.cancel() }
-        cullingThumbnailTimeoutTasks.removeAll()
-        cullingThumbnailUpgradeTasks.values.forEach { $0.cancel() }
-        cullingThumbnailUpgradeTasks.removeAll()
-        cullingThumbnailUpgradeTaskTokens.removeAll()
-        for assetID in Array(cullingBasicThumbnails.keys) {
+        galleryWorkflow.thumbnailTasks.values.forEach { $0.cancel() }
+        galleryWorkflow.thumbnailTasks.removeAll()
+        galleryWorkflow.thumbnailTaskTokens.removeAll()
+        galleryWorkflow.thumbnailTimeoutTasks.values.forEach { $0.cancel() }
+        galleryWorkflow.thumbnailTimeoutTasks.removeAll()
+        galleryWorkflow.thumbnailUpgradeTasks.values.forEach { $0.cancel() }
+        galleryWorkflow.thumbnailUpgradeTasks.removeAll()
+        galleryWorkflow.thumbnailUpgradeTaskTokens.removeAll()
+        for assetID in Array(galleryWorkflow.basicThumbnails.keys) {
             restoreBasicCullingThumbnail(for: assetID)
         }
-        cullingThumbnailUpgradeAttempts.removeAll()
+        galleryWorkflow.thumbnailUpgradeAttempts.removeAll()
         cancelCullingThumbnailBackfill()
-        cullingVisibleAssetIDs.removeAll()
-        isCullingScrolling = false
+        galleryWorkflow.visibleAssetIDs.removeAll()
+        galleryWorkflow.isScrolling = false
     }
 
     func exportSelected(to directory: URL) async {
+        guard !isPhotoLibraryOperationInProgress else { return }
         let ids = selectedCullingAssetIDs
         guard !ids.isEmpty else {
             photoStatus = "Select one or more items to export."
             return
         }
         isLoadingPhotos = true
+        photoStatus = "Exporting \(ids.count.formatted()) selected original\(ids.count == 1 ? "" : "s")…"
         defer { isLoadingPhotos = false }
         var receipts: [PhotoExportReceipt] = []
         var failures: [String] = []
@@ -2309,6 +2664,10 @@ final class BackstageViewModel: ObservableObject {
         await runMetadata(commit: true)
     }
 
+    var metadataGiveBackAllowed: Bool {
+        selectedFixtureID == "fixture-expo" || selectedFixtureBreadcrumb == "Expo"
+    }
+
     var metadataGiveBackAssetIDs: [String] {
         let assetID = metadataAssetID.trimmingCharacters(in: .whitespacesAndNewlines)
         return assetID.isEmpty ? [] : [assetID]
@@ -2322,7 +2681,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var metadataGiveBackCommitReady: Bool {
-        guard let report = metadataReport,
+        guard metadataGiveBackAllowed, let report = metadataReport,
               report.isDryRun,
               report.fixtureID == selectedFixtureID,
               report.readyCount > 0,
@@ -2332,6 +2691,8 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func retryMetadataFailures() async {
+        guard metadataGiveBackAllowed else { return }
+        guard !isMetadataReviewOperationInProgress else { return }
         guard let metadataReport else { return }
         guard fixtureScopedActionsAllowed else {
             metadataStatus = "Current fixture unavailable; metadata give-back stayed closed."
@@ -2395,17 +2756,24 @@ final class BackstageViewModel: ObservableObject {
         CullingQuery(
             search: cullingSearch,
             media: [.photos],
-            pick: Set(cullingViews.map {
-                switch $0 {
-                case .undecided: .undecided
-                case .picked: .picked
-                case .hidden: .rejected
-                case .allActive: .undecided
-                }
-            }),
+            pick: galleryWorkflow.pickFilters(for: cullingViews),
             ratings: cullingRatingFilters,
-            colors: cullingColorFilters
+            colors: cullingColorFilters,
+            dateFrom: galleryDateFrom,
+            dateTo: galleryDateTo,
+            megapixelComparison: galleryMegapixelThreshold == nil
+                ? nil
+                : galleryMegapixelComparison,
+            megapixelValue: galleryMegapixelThreshold
         )
+    }
+
+    var galleryMegapixelThreshold: Double? {
+        let normalized = galleryMegapixelValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(normalized), value.isFinite, value > 0 else { return nil }
+        return value
     }
 
     var cullingViewFilterLabel: String {
@@ -2434,7 +2802,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func toggleCullingViewFilter(_ view: FixtureCullingView) {
-        toggle(view, in: &cullingViews)
+        cullingViews = galleryWorkflow.toggledStatusView(view, current: cullingViews)
     }
 
     var cullingHiddenMatchViews: [FixtureCullingView] {
@@ -2453,6 +2821,8 @@ final class BackstageViewModel: ObservableObject {
         case .undecided: cullingWorkspace.summary.undecided
         case .picked: cullingWorkspace.summary.picked
         case .hidden: cullingWorkspace.summary.rejected
+        case .uploaded: fixtureCullingWindow?.summary.uploaded ?? cullingAssets.filter { $0.deliveryState == "live" }.count
+        case .uploadedWithoutApproval: cullingWorkspace.summary.filtered
         case .allActive: cullingWorkspace.summary.total
         }
     }
@@ -2485,7 +2855,7 @@ final class BackstageViewModel: ObservableObject {
             return
         }
 
-        let preset = gallerySavedViewPreset(.allAssets)
+        let preset = galleryWorkflow.savedViewPreset(.allAssets)
         cullingPool = nil
         cullingViews = preset.views
         cullingRatingFilters = Set(0...5)
@@ -2493,17 +2863,21 @@ final class BackstageViewModel: ObservableObject {
         galleryEditorialFilters = preset.editorial
         galleryDeliveryFilters = preset.delivery
         gallerySourceFilters = preset.sources
+        galleryRawBackingOnly = false
         galleryBurstsOnly = false
+        galleryDateFrom = ""
+        galleryDateTo = ""
+        galleryMegapixelComparison = .atLeast
+        galleryMegapixelValue = ""
         cullingSearch = targetID
         cullingWindowOffset = 0
-        pendingGalleryRevealIDs = ids
-        pendingGalleryRevealSource = sourceLabel
+        galleryWorkflow.queueReveal(ids: ids, source: sourceLabel)
         selection = .culling
         await loadFixtureCullingWindow()
     }
 
     func applyGallerySavedView(_ savedView: GallerySavedView) {
-        let preset = gallerySavedViewPreset(savedView)
+        let preset = galleryWorkflow.savedViewPreset(savedView)
         cullingSearch = ""
         cullingViews = preset.views
         cullingRatingFilters = Set(0...5)
@@ -2511,7 +2885,12 @@ final class BackstageViewModel: ObservableObject {
         galleryEditorialFilters = preset.editorial
         galleryDeliveryFilters = preset.delivery
         gallerySourceFilters = preset.sources
+        galleryRawBackingOnly = false
         galleryBurstsOnly = false
+        galleryDateFrom = ""
+        galleryDateTo = ""
+        galleryMegapixelComparison = .atLeast
+        galleryMegapixelValue = ""
         applyCullingFilters()
     }
 
@@ -2554,7 +2933,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func matchesGallerySavedView(_ savedView: GallerySavedView) -> Bool {
-        let preset = gallerySavedViewPreset(savedView)
+        let preset = galleryWorkflow.savedViewPreset(savedView)
         return cullingViews == preset.views
             && cullingSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && cullingRatingFilters == Set(0...5)
@@ -2562,37 +2941,11 @@ final class BackstageViewModel: ObservableObject {
             && galleryEditorialFilters == preset.editorial
             && galleryDeliveryFilters == preset.delivery
             && gallerySourceFilters == preset.sources
+            && !galleryRawBackingOnly
             && !galleryBurstsOnly
-    }
-
-    private func gallerySavedViewPreset(
-        _ savedView: GallerySavedView
-    ) -> (
-        views: Set<FixtureCullingView>,
-        editorial: Set<GalleryEditorialFilter>,
-        delivery: Set<GalleryDeliveryFilter>,
-        sources: Set<GallerySourceFilter>
-    ) {
-        let allViews = Set(FixtureCullingView.selectableCases)
-        let allSources = Set(GallerySourceFilter.allCases)
-        return switch savedView {
-        case .allAssets:
-            (allViews, [], [], allSources)
-        case .culling:
-            ([.undecided], [], [], [.available])
-        case .reviewQueue:
-            ([.picked], [.needsReview, .aiRequested, .proposalAvailable], [], [.available])
-        case .approved:
-            ([.picked], [.approved], [], [.available])
-        case .uploadQueue:
-            ([.picked], [.approved], [.needsUpload, .uploading, .failed], [.available])
-        case .live:
-            ([.picked], [], [.live], [.available])
-        case .hidden:
-            ([.hidden], [], [], [.available])
-        case .unavailable:
-            (allViews, [], [], [.unavailable])
-        }
+            && galleryDateFrom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && galleryDateTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && galleryMegapixelValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     @discardableResult
@@ -2610,7 +2963,7 @@ final class BackstageViewModel: ObservableObject {
         if cullingPool == nil, hasCurrentCullingFixture, let window = fixtureCullingWindow {
             return CullingWorkspaceResult(
                 items: window.items.map { asset in
-                    CullingCandidate(
+                    var candidate = CullingCandidate(
                         id: asset.id,
                         title: asset.title,
                         filename: asset.filename,
@@ -2618,8 +2971,13 @@ final class BackstageViewModel: ObservableObject {
                         cameraBody: asset.cameraBody,
                         lens: asset.lens,
                         focalLength: asset.focalLength,
+                        capturedAt: asset.capturedAt,
+                        pixelWidth: asset.pixelWidth,
+                        pixelHeight: asset.pixelHeight,
                         decision: cullingStates[asset.id]
                     )
+                    candidate.isUploaded = asset.deliveryState == "live"
+                    return candidate
                 },
                 summary: CullingSummary(
                     total: window.summary.universe,
@@ -2652,7 +3010,7 @@ final class BackstageViewModel: ObservableObject {
         }
         return CullingWorkspace.evaluate(
             cullingAssets.map { asset in
-                CullingCandidate(
+                var candidate = CullingCandidate(
                     id: asset.id,
                     title: asset.title,
                     filename: asset.filename,
@@ -2660,8 +3018,13 @@ final class BackstageViewModel: ObservableObject {
                     cameraBody: asset.cameraBody,
                     lens: asset.lens,
                     focalLength: asset.focalLength,
+                    capturedAt: asset.capturedAt,
+                    pixelWidth: asset.pixelWidth,
+                    pixelHeight: asset.pixelHeight,
                     decision: cullingStates[asset.id]
                 )
+                candidate.isUploaded = asset.deliveryState == "live"
+                return candidate
             },
             query: cullingQuery,
             offset: cullingWindowOffset,
@@ -2675,8 +3038,28 @@ final class BackstageViewModel: ObservableObject {
             // filters, counts, ordering, and pagination. Re-evaluating its
             // already-filtered page here can make summary counts disagree with
             // the rendered cards whenever the server matches metadata that is
-            // not duplicated perfectly in the client model.
-            return cullingAssets
+            // not duplicated perfectly in the client model. Apply only the
+            // local placement projection so P/H/U feedback is immediate while
+            // the authoritative write is in flight; a failure restores the
+            // prior state and therefore restores the card.
+            return cullingAssets.filter { asset in
+                if cullingViews.contains(.uploadedWithoutApproval) {
+                    return galleryWorkflow.includesInUploadedAudit(
+                        asset,
+                        state: cullingStates[asset.id]
+                    )
+                }
+                if cullingViews.contains(.uploaded), asset.deliveryState == "live" { return true }
+                let placement = FixturePlacementState(
+                    rawValue: cullingStates[asset.id]?.pickState
+                        ?? asset.placementState.rawValue
+                ) ?? asset.placementState
+                return switch placement {
+                case .undecided: cullingViews.contains(.undecided)
+                case .picked: cullingViews.contains(.picked)
+                case .hidden: cullingViews.contains(.hidden)
+                }
+            }
         }
         let assets = Dictionary(uniqueKeysWithValues: cullingAssets.map { ($0.id, $0) })
         return cullingWorkspace.items.compactMap { assets[$0.id] }
@@ -2709,7 +3092,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var canReturnCullingSelectionToReview: Bool {
-        !selectedFixtureID.isEmpty
+        !isPhotosMaintenanceActive && !selectedFixtureID.isEmpty
             && cullingPool == nil
             && !isApplyingCullingDecision
             && !cullingReturnToReviewEligibleIDs.isEmpty
@@ -2818,7 +3201,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var canSelectReviewBurstCandidates: Bool {
-        !isRunningReview
+        !isReviewMutationBlocked
             && !CullingWorkspace.reviewBurstRejectCandidates(in: reviewItems).isEmpty
     }
 
@@ -2828,7 +3211,8 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var readyAIProposalCount: Int {
-        fixtureAIStatus?.ready ?? 0
+        guard let window = fixtureReviewWindow, window.fixtureID == selectedFixtureID else { return 0 }
+        return window.summary.availableProposals
     }
 
     func hasProposalDraft(for assetID: String) -> Bool {
@@ -2847,18 +3231,32 @@ final class BackstageViewModel: ObservableObject {
         ]
     }
 
-    func replaceCullingItems() {
+    func replaceCullingItems(
+        preserving selectionBeforeUpdate: OwnerSelectionModel<String>? = nil
+    ) {
         if cullingPool != nil || !hasCurrentCullingFixture {
             normalizeCullingMediaFilters(for: cullingMediaFilterControls)
         }
-        cullingSelection.replaceItems(visibleCullingAssets.map(\.id))
-        selectedPhotoIDs = cullingSelection.selectedIDs
+        let focusedBefore = (selectionBeforeUpdate ?? cullingSelection).focusedID
+        var selection = selectionBeforeUpdate ?? cullingSelection
+        let focusedAfter = selection.replaceItemsEnsuringSelection(
+            visibleCullingAssets.map(\.id)
+        )
+        cullingSelection = selection
+        selectedPhotoIDs = selection.selectedIDs
+        if focusedAfter == nil {
+            photoPreview = nil
+        } else if focusedAfter != focusedBefore {
+            cullingScrollTargetID = focusedAfter
+            photoPreview = nil
+        }
     }
 
     func applyCullingFilters(debounceNanoseconds: UInt64 = 0) {
         cullingWindowOffset = 0
         invalidateCullingWindowLoads()
         if !selectedFixtureID.isEmpty, cullingPool == nil {
+            let selectionBeforeFilter = cullingSelection
             // Invalidate the old response immediately. Until the audited
             // fixture query completes, the grid must not fall back to the
             // unrelated recent-Photos preview cache or show stale results.
@@ -2867,12 +3265,15 @@ final class BackstageViewModel: ObservableObject {
             clearCullingSelection()
             photoPreview = nil
             cullingStatus = "Applying culling filters…"
-            cullingFilterTask = Task { [weak self] in
+            galleryWorkflow.filterTask = Task { [weak self] in
                 if debounceNanoseconds > 0 {
                     try? await Task.sleep(nanoseconds: debounceNanoseconds)
                 }
                 guard !Task.isCancelled else { return }
-                await self?.loadFixtureCullingWindow()
+                await self?.loadFixtureCullingWindow(
+                    preservingVisibleWindow: false,
+                    restoring: selectionBeforeFilter
+                )
             }
             return
         }
@@ -2885,13 +3286,20 @@ final class BackstageViewModel: ObservableObject {
     /// decision after a filter transition. The next explicit load receives a
     /// fresh serial, while the current in-memory decision remains authoritative
     /// until the mutation result has been applied.
-    private func invalidateCullingWindowLoads() {
-        cullingWindowRequestSerial += 1
-        cullingBackfillTask?.cancel()
-        cullingBackfillTask = nil
-        cullingFilterTask?.cancel()
-        cullingFilterTask = nil
-        cancelCullingThumbnailBackfill()
+    private func invalidateCullingWindowLoads(preservingThumbnails: Bool = false) {
+        galleryWorkflow.invalidateWindowRequests()
+        galleryWorkflow.backfillTask?.cancel()
+        galleryWorkflow.backfillTask = nil
+        galleryWorkflow.filterTask?.cancel()
+        galleryWorkflow.filterTask = nil
+        // A fixture filter replaces the entire visible window. Cancel every
+        // PhotoKit request owned by that outgoing window before the next
+        // SQLite read starts; cancelling only the backfill coordinator leaves
+        // already-issued card requests and metadata writes running, which can
+        // starve the main actor and strand the replacement UI at 0 selected.
+        if !preservingThumbnails {
+            cancelCullingThumbnailWork()
+        }
     }
 
     func scheduleCullingSearchRefresh() {
@@ -2906,7 +3314,12 @@ final class BackstageViewModel: ObservableObject {
         galleryEditorialFilters = []
         galleryDeliveryFilters = []
         gallerySourceFilters = Set(GallerySourceFilter.allCases)
+        galleryRawBackingOnly = false
         galleryBurstsOnly = false
+        galleryDateFrom = ""
+        galleryDateTo = ""
+        galleryMegapixelComparison = .atLeast
+        galleryMegapixelValue = ""
         let allViews = Set(FixtureCullingView.selectableCases)
         let viewsChanged = cullingViews != allViews
         cullingViews = allViews
@@ -2949,6 +3362,9 @@ final class BackstageViewModel: ObservableObject {
             extending: modifiers.contains(.shift),
             toggling: modifiers.contains(.command)
         )
+        if cullingSelection.selectedIDs.isEmpty {
+            cullingSelection.click(id, extending: false, toggling: false)
+        }
         selectedPhotoIDs = cullingSelection.selectedIDs
     }
 
@@ -3027,6 +3443,62 @@ final class BackstageViewModel: ObservableObject {
     func selectAllCullingAssets() {
         cullingSelection.selectAll()
         selectedPhotoIDs = cullingSelection.selectedIDs
+        // Command-A also works while the Sidebar owns focus. Transfer keyboard
+        // focus to the selected grid so the next H/P/U reaches its key handlers.
+        // A fresh request is needed even when every item was already selected.
+        cullingKeyboardFocusRequest = UUID()
+    }
+
+    var currentContentSelectionScope: ContentSelectionScope {
+        switch selection ?? .overview {
+        case .fixtures:
+            .fixtureAssets
+        case .culling:
+            .culling
+        case .review:
+            .review
+        case .wasteBasket:
+            .wasteBasket
+        case .uploads:
+            .uploads
+        default:
+            .none
+        }
+    }
+
+    /// Selects the bounded, currently loaded content of the active workspace.
+    /// Native text and table responders get first refusal from the app command;
+    /// this fallback covers custom photo grids and a workspace whose table does
+    /// not currently own keyboard focus. It never expands across unloaded pages.
+    @discardableResult
+    func selectAllCurrentContent() -> Bool {
+        if isReadOnlyAccessibilitySmoke {
+            cullingStatus = "Keyboard Select All reached the guarded Gallery handler in read-only smoke mode."
+            return true
+        }
+        switch currentContentSelectionScope {
+        case .fixtureAssets:
+            selectedFixtureAssetIDs = Set(fixtureAssets.map(\.id))
+            return !selectedFixtureAssetIDs.isEmpty
+        case .culling:
+            selectAllCullingAssets()
+            return !cullingSelection.selectedIDs.isEmpty
+        case .review:
+            selectAllReviewItems()
+            return !reviewSelection.selectedIDs.isEmpty
+        case .wasteBasket:
+            selectedLifecycleIDs = Set(lifecycleItems.map(\.id))
+            return !selectedLifecycleIDs.isEmpty
+        case .uploads:
+            let primaryIDs = nativeUploadPlan?.items.map(\.id) ?? []
+            let loadedIDs = primaryIDs.isEmpty
+                ? (deliveryPlan?.items.map(\.id) ?? [])
+                : primaryIDs
+            selectedDeliveryIDs = Set(loadedIDs)
+            return !selectedDeliveryIDs.isEmpty
+        case .none:
+            return false
+        }
     }
 
     func clearCullingSelection() {
@@ -3050,6 +3522,10 @@ final class BackstageViewModel: ObservableObject {
             )
         }
         let ids = CullingWorkspace.burstRejectCandidates(in: timedItems)
+        guard !ids.isEmpty else {
+            cullingStatus = "No adjacent capture-time bursts found in the visible items."
+            return
+        }
         cullingSelection = OwnerSelectionModel(
             orderedIDs: visibleIDs,
             selectedIDs: Set(ids),
@@ -3057,9 +3533,7 @@ final class BackstageViewModel: ObservableObject {
             focusedID: ids.first
         )
         selectedPhotoIDs = Set(ids)
-        cullingStatus = ids.isEmpty
-            ? "No adjacent capture-time bursts found in the visible items."
-            : "Selected \(ids.count) likely duplicate\(ids.count == 1 ? "" : "s") across adjacent capture-time bursts; each second frame remains as the likely keeper."
+        cullingStatus = "Selected \(ids.count) likely duplicate\(ids.count == 1 ? "" : "s") across adjacent capture-time bursts; each second frame remains as the likely keeper."
     }
 
     func cancelCullingOperation() {
@@ -3072,12 +3546,19 @@ final class BackstageViewModel: ObservableObject {
         cullingPool = fixturePool
         cullingWindowOffset = 0
         normalizeCullingMediaFilters(for: cullingMediaFilterControls)
-        cullingSelection = OwnerSelectionModel(orderedIDs: fixturePool.assets.map(\.id))
-        selectedPhotoIDs = []
+        let orderedIDs = fixturePool.assets.map(\.id)
+        let focusedID = orderedIDs.first
+        cullingSelection = OwnerSelectionModel(
+            orderedIDs: orderedIDs,
+            selectedIDs: Set(focusedID.map { [$0] } ?? []),
+            anchorID: focusedID,
+            focusedID: focusedID
+        )
+        selectedPhotoIDs = cullingSelection.selectedIDs
         photoPreview = nil
         cancelCullingThumbnailWork()
         cullingThumbnails = [:]
-        cullingThumbnailRecency.removeAll()
+        galleryWorkflow.thumbnailRecency.removeAll()
         cullingThumbnailFailures = [:]
         cullingStatus = "Fixture pool \(fixturePool.id) loaded in immutable snapshot order."
         selection = .culling
@@ -3089,21 +3570,30 @@ final class BackstageViewModel: ObservableObject {
         cullingWindowOffset = 0
         cancelCullingThumbnailWork()
         cullingThumbnails = [:]
-        cullingThumbnailRecency.removeAll()
+        galleryWorkflow.thumbnailRecency.removeAll()
         cullingThumbnailFailures = [:]
         Task { await loadFixtureCullingWindow() }
     }
 
     func loadFixtureCullingWindow(preservingVisibleWindow: Bool = false) async {
+        await loadFixtureCullingWindow(
+            preservingVisibleWindow: preservingVisibleWindow,
+            restoring: cullingSelection
+        )
+    }
+
+    private func loadFixtureCullingWindow(
+        preservingVisibleWindow: Bool,
+        restoring selectionBeforeLoad: OwnerSelectionModel<String>
+    ) async {
         guard !selectedFixtureID.isEmpty else {
             cullingStatus = "Choose a fixture to browse its Gallery."
             return
         }
         if !preservingVisibleWindow {
-            cullingBackfillTask?.cancel()
+            galleryWorkflow.backfillTask?.cancel()
         }
-        cullingWindowRequestSerial += 1
-        let requestSerial = cullingWindowRequestSerial
+        let requestSerial = galleryWorkflow.beginWindowRequest()
         isLoadingFixtureCulling = true
         if !preservingVisibleWindow {
             fixtureCullingWindow = nil
@@ -3113,7 +3603,7 @@ final class BackstageViewModel: ObservableObject {
             cullingStatus = "Loading the \(cullingViewFilterLabel.lowercased()) fixture window…"
         }
         defer {
-            if requestSerial == cullingWindowRequestSerial {
+            if galleryWorkflow.ownsWindowRequest(requestSerial) {
                 isLoadingFixtureCulling = false
             }
         }
@@ -3125,6 +3615,13 @@ final class BackstageViewModel: ObservableObject {
             let ratings = cullingRatingFilters.sorted()
             let requestedOffset = cullingWindowOffset
             let requestedLimit = cullingWindowLimit
+            let requestedDateFrom = galleryDateFrom
+            let requestedDateTo = galleryDateTo
+            let requestedMegapixelComparison = galleryMegapixelThreshold == nil
+                ? nil
+                : galleryMegapixelComparison
+            let requestedMegapixelValue = galleryMegapixelThreshold
+            let requestedRawBackingOnly = galleryRawBackingOnly
 
             func requestWindow(offset: Int) async throws -> FixtureCullingWindow {
                 return try await fixtureService.cullingWindow(
@@ -3140,16 +3637,21 @@ final class BackstageViewModel: ObservableObject {
                     editorialFilters: galleryEditorialFilters.sorted(by: { $0.rawValue < $1.rawValue }),
                     deliveryFilters: galleryDeliveryFilters.sorted(by: { $0.rawValue < $1.rawValue }),
                     sourceFilters: gallerySourceFilters.sorted(by: { $0.rawValue < $1.rawValue }),
-                    burstsOnly: galleryBurstsOnly
+                    rawBackingOnly: requestedRawBackingOnly,
+                    burstsOnly: galleryBurstsOnly,
+                    dateFrom: requestedDateFrom,
+                    dateTo: requestedDateTo,
+                    megapixelComparison: requestedMegapixelComparison,
+                    megapixelValue: requestedMegapixelValue
                 )
             }
 
             cullingMediaFilters = [.photos]
             let window = try await requestWindow(offset: requestedOffset)
-            guard requestSerial == cullingWindowRequestSerial, !Task.isCancelled else { return }
+            guard galleryWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }
             fixtureCullingMediaAvailability = window.mediaAvailability
             fixtureCullingWindow = window
-            cullingStableWindowIndexes = Dictionary(
+            galleryWorkflow.stableWindowIndexes = Dictionary(
                 uniqueKeysWithValues: window.items.enumerated().map { index, item in
                     (item.id, window.offset + index)
                 }
@@ -3169,7 +3671,7 @@ final class BackstageViewModel: ObservableObject {
                     )
                 )
             })
-            replaceCullingItems()
+            replaceCullingItems(preserving: selectionBeforeLoad)
             let didRevealGallerySelection = applyPendingGalleryRevealIfPossible()
             if !preservingVisibleWindow {
                 photoPreview = nil
@@ -3178,7 +3680,7 @@ final class BackstageViewModel: ObservableObject {
                 }
             }
         } catch {
-            guard requestSerial == cullingWindowRequestSerial else { return }
+            guard galleryWorkflow.ownsWindowRequest(requestSerial) else { return }
             guard !(error is CancellationError), !Task.isCancelled else { return }
             if preservingVisibleWindow {
                 cullingStatus = "Saved. Background backfill delayed: \(userFacingMessage(for: error))"
@@ -3189,8 +3691,8 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func scheduleFixtureCullingBackfill() {
-        cullingBackfillTask?.cancel()
-        cullingBackfillTask = Task(priority: .utility) { [weak self] in
+        galleryWorkflow.backfillTask?.cancel()
+        galleryWorkflow.backfillTask = Task(priority: .utility) { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
             await self?.loadFixtureCullingWindow(preservingVisibleWindow: true)
@@ -3199,14 +3701,12 @@ final class BackstageViewModel: ObservableObject {
 
     @discardableResult
     private func applyPendingGalleryRevealIfPossible() -> Bool {
-        guard !pendingGalleryRevealIDs.isEmpty else { return false }
+        guard let pendingReveal = galleryWorkflow.takePendingReveal() else { return false }
         let visibleIDs = visibleCullingAssets.map(\.id)
-        let requested = Set(pendingGalleryRevealIDs)
+        let requested = Set(pendingReveal.ids)
         let matched = visibleIDs.filter(requested.contains)
-        let requestedCount = pendingGalleryRevealIDs.count
-        let source = pendingGalleryRevealSource
-        pendingGalleryRevealIDs = []
-        pendingGalleryRevealSource = ""
+        let requestedCount = pendingReveal.ids.count
+        let source = pendingReveal.source
         guard let focusedID = matched.first else {
             cullingStatus = "The selected \(source) asset is not in the current fixture Gallery."
             return true
@@ -3230,11 +3730,12 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadFixtures() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
         guard !isLaunchingPBEOwner else {
             fixtureStatus = "PBE Owner is opening with the captured current fixture; refresh is disabled."
             return
         }
-        guard !isLoadingFixtureTree else { return }
+        guard !isLoadingFixtureTree, !isRunningFixture else { return }
         isLoadingFixtureTree = true
         isRunningFixture = true
         fixtureSelectionCoordinator.beginLoading()
@@ -3282,11 +3783,13 @@ final class BackstageViewModel: ObservableObject {
             fixtureStatus = "Enter a fixture name."
             return
         }
+        let parentID = atRoot ? nil : selectedFixtureID
+        let template = fixtureTemplate
         await fixtureOperation {
             let loadedFixtures = try await fixtureService.create(
                 name: name,
-                parentID: atRoot ? nil : selectedFixtureID,
-                templateKey: fixtureTemplate
+                parentID: parentID,
+                templateKey: template
             )
             installFixtureTree(loadedFixtures)
             fixtureName = ""
@@ -3296,8 +3799,10 @@ final class BackstageViewModel: ObservableObject {
 
     func renameFixture() async {
         guard !selectedFixtureID.isEmpty, !fixtureName.isEmpty else { return }
+        let fixtureID = selectedFixtureID
+        let name = fixtureName
         await fixtureOperation {
-            let loadedFixtures = try await fixtureService.rename(id: selectedFixtureID, name: fixtureName)
+            let loadedFixtures = try await fixtureService.rename(id: fixtureID, name: name)
             installFixtureTree(loadedFixtures)
             fixtureStatus = "Fixture renamed; its stable ID and relationships were preserved."
         }
@@ -3316,6 +3821,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func searchFixtureAssets() async {
+        guard !isSearchingFixtureAssets, !isRunningFixture, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             fixtureStatus = "Choose a fixture before searching."
             return
@@ -3350,6 +3856,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadFixturePools() async {
+        guard !isReloadingFixturePools, !isRunningFixture, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             fixturePools = []
             selectedFixturePoolID = ""
@@ -3379,6 +3886,7 @@ final class BackstageViewModel: ObservableObject {
             fixturePolicyStatus = ""
             return
         }
+        guard !isLoadingFixturePolicy else { return }
         isLoadingFixturePolicy = true
         fixturePolicyStatus = "Loading fixture contract…"
         defer { isLoadingFixturePolicy = false }
@@ -3409,6 +3917,7 @@ final class BackstageViewModel: ObservableObject {
 
     func saveFixtureConfiguration() async {
         guard !selectedFixtureID.isEmpty else { return }
+        guard !isLoadingFixturePolicy else { return }
         isLoadingFixturePolicy = true
         fixturePolicyStatus = "Saving revisioned fixture contract…"
         defer { isLoadingFixturePolicy = false }
@@ -3449,6 +3958,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func openSelectedFixturePool() async {
+        guard !isOpeningFixturePool, !isRunningFixture, !isPhotosMaintenanceActive else { return }
         let poolID = selectedFixturePoolID
         guard !poolID.isEmpty else {
             fixtureStatus = "Choose a saved snapshot."
@@ -3527,7 +4037,10 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadAccess() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
+        guard !isRunningAccess else { return }
         isRunningAccess = true
+        accessStatus = "Loading people and access groups…"
         defer { isRunningAccess = false }
         do {
             accessState = try await accessService.load()
@@ -3558,12 +4071,13 @@ final class BackstageViewModel: ObservableObject {
             accessStatus = "Enter a valid email address."
             return
         }
+        let person = AccessPerson(
+            email: email,
+            displayName: personName,
+            groupIds: Array(personGroupIDs).sorted()
+        )
         await accessOperation {
-            _ = try await accessService.save(person: AccessPerson(
-                email: email,
-                displayName: personName,
-                groupIds: Array(personGroupIDs).sorted()
-            ))
+            _ = try await accessService.save(person: person)
             accessState = try await accessService.load()
             selectPerson(email)
             accessStatus = "Person and inherited group access saved."
@@ -3571,9 +4085,10 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func disablePerson() async {
-        guard !selectedPersonID.isEmpty else { return }
+        let personID = selectedPersonID
+        guard !personID.isEmpty else { return }
         await accessOperation {
-            _ = try await accessService.disable(personID: selectedPersonID)
+            _ = try await accessService.disable(personID: personID)
             accessState = try await accessService.load()
             accessStatus = "Person disabled; audit history was preserved."
         }
@@ -3586,14 +4101,15 @@ final class BackstageViewModel: ObservableObject {
             accessStatus = "Enter a stable group ID and label."
             return
         }
+        let group = AccessGroup(
+            id: id,
+            label: name,
+            kind: groupKind,
+            galleryKind: groupKind == "real_estate" ? "real_estate" : "event",
+            fixture: groupKind == "fixture"
+        )
         await accessOperation {
-            _ = try await accessService.save(group: AccessGroup(
-                id: id,
-                label: name,
-                kind: groupKind,
-                galleryKind: groupKind == "real_estate" ? "real_estate" : "event",
-                fixture: groupKind == "fixture"
-            ))
+            _ = try await accessService.save(group: group)
             accessState = try await accessService.load()
             accessStatus = "Group and policy defaults saved."
         }
@@ -3695,7 +4211,7 @@ final class BackstageViewModel: ObservableObject {
         removalDirection: OwnerSelectionDirection = .next,
         onTerminal: ((Bool, String?) -> Void)? = nil
     ) async {
-        guard !isApplyingCullingDecision,
+        guard !isApplyingCullingDecision, !isPhotosMaintenanceActive,
               !cullingWasteBasketQueueing else {
             cullingStatus = cullingWasteBasketQueueing
                 ? "This Culling X action is already queued; the Culling workspace remains available while it completes."
@@ -3709,8 +4225,8 @@ final class BackstageViewModel: ObservableObject {
         }
         let previousIDs = visibleCullingAssets.map(\.id)
         for (index, id) in previousIDs.enumerated()
-        where cullingStableWindowIndexes[id] == nil {
-            cullingStableWindowIndexes[id] = (fixtureCullingWindow?.offset ?? 0) + index
+        where galleryWorkflow.stableWindowIndexes[id] == nil {
+            galleryWorkflow.stableWindowIndexes[id] = (fixtureCullingWindow?.offset ?? 0) + index
         }
         let focusedID = cullingSelection.focusedID ?? ids.first
         let fixtureID = selectedFixtureID
@@ -3780,7 +4296,7 @@ final class BackstageViewModel: ObservableObject {
                        ownerError == .timedOut {
                         self.cullingStatus = self.pendingLifecycleActionStatus(
                             "Culling X",
-                            action: self.cullingWasteBasketPendingActions[action.id] ?? action,
+                            action: self.galleryWorkflow.wasteBasketPendingActions[action.id] ?? action,
                             availability: "Culling remains available; check Activity for the full receipt."
                         )
                     } else {
@@ -3817,7 +4333,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func returnCullingSelectionToReview() async {
-        guard !isApplyingCullingDecision else { return }
+        guard !isApplyingCullingDecision, !isPhotosMaintenanceActive else { return }
         let eligibleIDs = cullingReturnToReviewEligibleIDs
         let skippedCount = cullingReturnToReviewSkippedCount
         let liveCount = cullingReturnToReviewLiveCount
@@ -3859,7 +4375,7 @@ final class BackstageViewModel: ObservableObject {
                 cullingHistory.removeFirst(cullingHistory.count - 100)
             }
             retainCullingReviewResultInCurrentWindow(result.changes)
-            reconcileCullingSelection(after: completedEntry, primaryChangedID: anchorID)
+            reconcileCullingSelection(after: completedEntry)
             let returnedCount = result.changes.count
             var message = "Returned \(returnedCount.formatted()) approved asset\(returnedCount == 1 ? "" : "s") to Review. Metadata and fixture picks were preserved."
             if liveCount > 0 {
@@ -3904,10 +4420,7 @@ final class BackstageViewModel: ObservableObject {
         replaceCullingItems()
     }
 
-    private func reconcileCullingSelection(
-        after entry: CullingHistoryEntry,
-        primaryChangedID: String
-    ) {
+    private func reconcileCullingSelection(after entry: CullingHistoryEntry) {
         let visibleIDs = visibleCullingAssets.map(\.id)
         var selection = OwnerSelectionModel(
             orderedIDs: entry.orderedIDs,
@@ -3915,23 +4428,7 @@ final class BackstageViewModel: ObservableObject {
             anchorID: entry.anchorID,
             focusedID: entry.focusedID
         )
-        if visibleIDs.contains(primaryChangedID) {
-            selection.replaceItems(visibleIDs)
-        } else {
-            _ = selection.replaceItems(
-                visibleIDs,
-                selectingSuccessorAfterRemoving: primaryChangedID,
-                direction: .next
-            )
-        }
-        if selection.selectedIDs.isEmpty, let fallback = visibleIDs.first {
-            selection = OwnerSelectionModel(
-                orderedIDs: visibleIDs,
-                selectedIDs: [fallback],
-                anchorID: fallback,
-                focusedID: fallback
-            )
-        }
+        _ = selection.replaceItemsEnsuringSelection(visibleIDs)
         cullingSelection = selection
         selectedPhotoIDs = selection.selectedIDs
         cullingScrollTargetID = selection.focusedID
@@ -3996,6 +4493,16 @@ final class BackstageViewModel: ObservableObject {
         Task { await loadFixtureReviewWindow() }
     }
 
+    func setReviewRawBackingOnly(_ enabled: Bool) {
+        preserveCurrentReviewDraft()
+        reviewRawBackingOnly = enabled
+        reviewWindowOffset = 0
+        reviewSelection.clear()
+        clearReviewDraft()
+        reviewStatus = enabled ? "Showing photos with a RAW original…" : "Showing all Review photos…"
+        Task { await loadFixtureReviewWindow() }
+    }
+
     func toggleReviewStateFilter(_ filter: FixtureReviewStateFilter) {
         preserveCurrentReviewDraft()
         if reviewStateFilters.contains(filter) {
@@ -4019,6 +4526,11 @@ final class BackstageViewModel: ObservableObject {
         Task { await loadFixtureReviewWindow() }
     }
 
+    func cancelReviewEnrichment() {
+        reviewWorkflow.enrichmentTask?.cancel()
+        isLoadingVisualRepairProposals = false
+    }
+
     func loadFixtureReviewWindow(
         preferredAssetID: String? = nil,
         retryOnCancellation: Bool = true
@@ -4027,8 +4539,7 @@ final class BackstageViewModel: ObservableObject {
             reviewStatus = "Choose a fixture to load its Review queue."
             return
         }
-        reviewWindowRequestSerial += 1
-        let requestSerial = reviewWindowRequestSerial
+        let requestSerial = reviewWorkflow.beginWindowRequest()
         let preservedSelectedIDs = reviewSelection.selectedIDs
         let preservedAnchorID = reviewSelection.anchorID
         let preservedFocusedID = reviewSelection.focusedID
@@ -4039,8 +4550,11 @@ final class BackstageViewModel: ObservableObject {
         isRunningReview = true
         reviewStatus = "Loading the oldest unresolved picked photos…"
         defer {
-            if requestSerial == reviewWindowRequestSerial {
+            if reviewWorkflow.ownsWindowRequest(requestSerial) {
                 isRunningReview = false
+                if Task.isCancelled {
+                    reviewStatus = "Review refresh cancelled. Refresh to try again."
+                }
             }
         }
         do {
@@ -4050,41 +4564,25 @@ final class BackstageViewModel: ObservableObject {
                 mode: reviewMode,
                 stateFilters: reviewStateFilters.map(\.rawValue).sorted(),
                 proposalAvailableOnly: reviewProposalAvailableOnly,
+                rawBackingOnly: reviewRawBackingOnly,
                 mediaFilters: [CullingMediaFilter.photos.rawValue],
                 offset: reviewWindowOffset,
                 limit: reviewWindowLimit,
                 search: reviewSearch
             )
-            guard requestSerial == reviewWindowRequestSerial, !Task.isCancelled else { return }
+            guard reviewWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }
             hydrateReviewProposalDrafts(from: window.items)
-            reviewAIWindowRefreshPending = false
+            reviewWorkflow.consumeAIWindowRefresh()
             fixtureReviewWindow = window
-            await hydrateCurrentImageByteCounts(for: window.items.map(\.id))
             let orderedIDs = window.items.map(\.id)
-            let replacementID = currentID.flatMap { orderedIDs.contains($0) ? $0 : nil }
-                ?? orderedIDs.first
-            let restoredSelectedIDs = preservedSelectedIDs.intersection(orderedIDs)
-            let selectedIDs: Set<String>
-            if preferredAssetID == nil, !restoredSelectedIDs.isEmpty {
-                selectedIDs = restoredSelectedIDs
-            } else {
-                selectedIDs = Set(replacementID.map { [$0] } ?? [])
-            }
-            let anchorID = preferredAssetID ?? preservedAnchorID
-            let focusID = preferredAssetID ?? preservedFocusedID
-            let restoredAnchorID = anchorID.flatMap {
-                orderedIDs.contains($0) ? $0 : nil
-            } ?? replacementID
-            let restoredFocusedID = focusID.flatMap {
-                orderedIDs.contains($0) ? $0 : nil
-            } ?? replacementID
-            reviewSelection = OwnerSelectionModel(
+            reviewSelection = reviewWorkflow.restoredSelection(
                 orderedIDs: orderedIDs,
-                selectedIDs: selectedIDs,
-                anchorID: restoredAnchorID,
-                focusedID: restoredFocusedID
+                selectedIDs: preservedSelectedIDs,
+                anchorID: preservedAnchorID,
+                focusedID: preservedFocusedID,
+                preferredAssetID: preferredAssetID
             )
-            reviewScrollTargetID = restoredFocusedID
+            reviewScrollTargetID = reviewSelection.focusedID
             syncReviewDraft()
             let queueScope = reviewStateFilters
                 .sorted { $0.rawValue < $1.rawValue }
@@ -4093,6 +4591,7 @@ final class BackstageViewModel: ObservableObject {
             let scope = reviewProposalAvailableOnly
                 ? "\(queueScope.isEmpty ? "No states" : queueScope) with proposals available"
                 : (queueScope.isEmpty ? "No states" : queueScope)
+            let sourceScope = reviewRawBackingOnly ? " with RAW backing" : ""
             let mediaScope: String
             switch reviewMediaFilters {
             case let filters where filters == Set(CullingMediaFilter.selectableCases):
@@ -4104,11 +4603,22 @@ final class BackstageViewModel: ObservableObject {
             default:
                 mediaScope = "items"
             }
-            reviewStatus = "\(window.summary.total.formatted()) \(scope) \(mediaScope) • oldest first."
-            await refreshVisualRepairProposals(for: window.items)
-            await refreshAIStatus()
+            let completedStatus = "\(window.summary.total.formatted()) \(scope) \(mediaScope)\(sourceScope) • oldest first."
+            reviewStatus = completedStatus
+            // The queue and selection are ready. Ancillary reads must not hold the
+            // mutation latch or delay the next ready photo after an approval.
+            isLoadingVisualRepairProposals = isREReviewScope
+            reviewWorkflow.enrichmentTask = Task { [weak self] in
+                guard let self, self.reviewWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }
+                await self.refreshVisualRepairProposals(for: window.items, requestSerial: requestSerial)
+                guard self.reviewWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }
+                await self.hydrateCurrentImageByteCounts(for: window.items.map(\.id))
+                guard self.reviewWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }
+                if !self.isPerformingReviewAI { await self.refreshAIStatus() }
+            }
+
         } catch {
-            guard requestSerial == reviewWindowRequestSerial else { return }
+            guard reviewWorkflow.ownsWindowRequest(requestSerial) else { return }
             if isTransientCancellation(error) {
                 guard retryOnCancellation, !Task.isCancelled else { return }
                 try? await Task.sleep(for: .milliseconds(180))
@@ -4131,12 +4641,81 @@ final class BackstageViewModel: ObservableObject {
         }
     }
 
-    /// The local domain and persistence path accept only an injected synthetic
-    /// generator. Production visual generation remains an explicit gate until
-    /// a bounded, privacy-reviewed provider is configured.
-    var visualRepairGenerationConfigured: Bool { false }
+    @Published var visualRepairGenerationConfigured = false
+    @Published var isStartingVisualGeneration = false
+    @Published var isCancellingVisualGeneration = false
+    private var visualGenerationTask: Task<Void, Never>?
 
-    func refreshVisualRepairProposals(for items: [FixtureReviewItem]) async {
+    /// Latch synchronously before capture, connector dispatch or provider work.
+    func generateVisualRepair(for assetID: String, regenerate: Bool = false) {
+        guard !isReviewMutationBlocked, !isStartingVisualGeneration,
+              visualRepairGenerationConfigured, isREReviewScope,
+              let item = reviewItems.first(where: { $0.id == assetID }),
+              !item.visualAIReasons.isEmpty else {
+            visualRepairStatus = "Save visual reasons with Needs AI before generating a draft."
+            return
+        }
+        let fixtureID = selectedFixtureID
+        let categories = item.visualAIReasons.compactMap(VisualRepairDefectCategory.init(rawValue:))
+        isRunningReview = true
+        isStartingVisualGeneration = true
+        visualRepairStatus = "Preparing the photo for visual generation…"
+        visualGenerationTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isRunningReview = false
+                self.isStartingVisualGeneration = false
+                self.visualGenerationTask = nil
+            }
+            do {
+                var proposal = try await self.visualRepairService.generate(
+                    fixtureID: fixtureID, assetID: assetID, sourceVersionID: item.sourceVersionID,
+                    categories: categories, regenerate: regenerate)
+                self.reviewVisualProposals[assetID] = proposal
+                self.isStartingVisualGeneration = false
+                let deadline = Date().addingTimeInterval(20 * 60)
+                while proposal.isGenerating && Date() < deadline {
+                    self.visualRepairStatus = proposal.generationState == "queued"
+                        ? "Visual draft queued…" : "Generating the after image…"
+                    try await Task.sleep(for: .seconds(3))
+                    let proposals = try await self.visualRepairService.proposals(fixtureID: fixtureID, assetIDs: [assetID])
+                    guard let current = proposals.first(where: { $0.id == proposal.id }) else {
+                        throw OwnerActionRunError.failed("Visual generation receipt is unavailable. Refresh to check its state.")
+                    }
+                    proposal = current
+                    self.reviewVisualProposals[assetID] = proposal
+                }
+                self.visualRepairStatus = proposal.derivedAvailable
+                    ? "After image ready. Open Before / After on this photo."
+                    : (proposal.generationError.isEmpty
+                        ? "Generation is still pending. Refresh to check its state." : proposal.generationError)
+            } catch {
+                self.visualRepairStatus = self.userFacingMessage(for: error)
+            }
+        }
+    }
+
+    func cancelVisualGeneration(for assetID: String) {
+        guard !isCancellingVisualGeneration, let proposal = reviewVisualProposals[assetID], proposal.isGenerating else { return }
+        isCancellingVisualGeneration = true
+        visualRepairStatus = "Cancelling visual draft…"
+        let fixtureID = selectedFixtureID
+        Task {
+            defer { isCancellingVisualGeneration = false }
+            do {
+                let updated = try await visualRepairService.cancel(fixtureID: fixtureID, proposalID: proposal.id)
+                reviewVisualProposals[assetID] = updated
+                visualRepairStatus = updated.generationError
+            } catch { visualRepairStatus = userFacingMessage(for: error) }
+        }
+    }
+
+    func refreshVisualRepairProposals(for items: [FixtureReviewItem], requestSerial: Int? = nil) async {
+        let fixtureID = selectedFixtureID
+        func isCurrent() -> Bool {
+            !Task.isCancelled && fixtureID == selectedFixtureID
+                && (requestSerial.map { reviewWorkflow.ownsWindowRequest($0) } ?? true)
+        }
         guard isREReviewScope else {
             reviewVisualProposals = [:]
             isLoadingVisualRepairProposals = false
@@ -4144,21 +4723,29 @@ final class BackstageViewModel: ObservableObject {
             return
         }
         isLoadingVisualRepairProposals = true
-        defer { isLoadingVisualRepairProposals = false }
+        defer { if isCurrent() { isLoadingVisualRepairProposals = false } }
         do {
+            // Fetch the actual results first; generator configuration is not needed
+            // to approve an existing draft.
             let proposals = try await visualRepairService.proposals(
-                fixtureID: selectedFixtureID,
+                fixtureID: fixtureID,
                 assetIDs: items.map(\.id)
             )
+            guard isCurrent() else { return }
             reviewVisualProposals = proposals.reduce(into: [String: VisualRepairProposal]()) { result, proposal in
                 guard result[proposal.assetID] == nil else { return }
                 result[proposal.assetID] = proposal
             }
             visualRepairStatus = proposals.isEmpty
-                ? "No visual repair draft is available. Production visual generation is not configured."
+                ? (visualRepairGenerationConfigured ? "Ready to generate a visual draft from a saved request." : "OpenAI image credential is not configured.")
                 : "Loaded \(proposals.count.formatted()) visual repair draft\(proposals.count == 1 ? "" : "s") for read-only comparison."
+            isLoadingVisualRepairProposals = false
+            let configured = try await visualRepairService.configuration()
+            guard isCurrent() else { return }
+            visualRepairGenerationConfigured = configured
         } catch {
-            reviewVisualProposals = [:]
+            guard isCurrent() else { return }
+            // A transient read failure must not discard already validated drafts.
             visualRepairStatus = userFacingMessage(for: error)
         }
     }
@@ -4167,15 +4754,22 @@ final class BackstageViewModel: ObservableObject {
         _ decision: VisualRepairDecision,
         for assetID: String
     ) async {
+        guard !isReviewMutationBlocked else {
+            visualRepairStatus = "Finish the current Review action first."
+            return
+        }
         guard isREReviewScope,
               let proposal = reviewVisualProposals[assetID] else {
             visualRepairStatus = "No RE visual repair draft is available for this item."
             return
         }
-        if decision == .regenerate, !visualRepairGenerationConfigured {
-            visualRepairStatus = "Regeneration is unavailable until a privacy-reviewed visual generator is configured."
+        if decision == .regenerate {
+            generateVisualRepair(for: assetID, regenerate: true)
             return
         }
+        isRunningReview = true
+        visualRepairStatus = "Recording visual draft \(decision.rawValue)…"
+        defer { isRunningReview = false }
         do {
             let updated = try await visualRepairService.decide(
                 decision,
@@ -4229,20 +4823,12 @@ final class BackstageViewModel: ObservableObject {
 
         preserveCurrentReviewDraft()
         let orderedIDs = items.map(\.id)
-        let candidateIDs = Set(ids)
-        let focusedID = reviewSelection.focusedID.flatMap {
-            candidateIDs.contains($0) ? $0 : nil
-        } ?? ids.first
-        let anchorID = reviewSelection.anchorID.flatMap {
-            candidateIDs.contains($0) ? $0 : nil
-        } ?? ids.first
-        reviewSelection = OwnerSelectionModel(
+        reviewSelection = reviewWorkflow.burstSelection(
             orderedIDs: orderedIDs,
-            selectedIDs: Set(ids),
-            anchorID: anchorID,
-            focusedID: focusedID
+            candidateIDs: ids,
+            current: reviewSelection
         )
-        reviewScrollTargetID = focusedID
+        reviewScrollTargetID = reviewSelection.focusedID
         syncReviewDraft()
         reviewStatus = "Selected \(ids.count) likely duplicate\(ids.count == 1 ? "" : "s") across Review capture-time bursts; each second frame remains unselected. Choose Hide to apply the audited Review action."
     }
@@ -4274,7 +4860,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func unpickReviewSelection() async {
-        guard !isRunningReview else {
+        guard !isReviewMutationBlocked else {
             reviewStatus = "Finish the current Review action first."
             return
         }
@@ -4296,6 +4882,7 @@ final class BackstageViewModel: ObservableObject {
             mode: reviewMode,
             stateFilters: reviewStateFilters,
             proposalAvailableOnly: reviewProposalAvailableOnly,
+            rawBackingOnly: reviewRawBackingOnly,
             mediaFilters: reviewMediaFilters,
             search: reviewSearch,
             offset: reviewWindowOffset,
@@ -4321,6 +4908,7 @@ final class BackstageViewModel: ObservableObject {
                     mode: historyEntry.mode,
                     stateFilters: historyEntry.stateFilters,
                     proposalAvailableOnly: historyEntry.proposalAvailableOnly,
+                    rawBackingOnly: historyEntry.rawBackingOnly,
                     mediaFilters: historyEntry.mediaFilters,
                     search: historyEntry.search,
                     offset: historyEntry.offset,
@@ -4343,7 +4931,7 @@ final class BackstageViewModel: ObservableObject {
         removalDirection: OwnerSelectionDirection = .next,
         onTerminal: ((Bool, String?) -> Void)? = nil
     ) async {
-        guard !isRunningReview,
+        guard !isReviewMutationBlocked,
               !reviewWasteBasketQueueing else {
             reviewStatus = reviewWasteBasketQueueing
                 ? "This Review X action is already queued; the Review workspace remains available while it completes."
@@ -4365,6 +4953,7 @@ final class BackstageViewModel: ObservableObject {
             mode: reviewMode,
             stateFilters: reviewStateFilters,
             proposalAvailableOnly: reviewProposalAvailableOnly,
+            rawBackingOnly: reviewRawBackingOnly,
             mediaFilters: reviewMediaFilters,
             search: reviewSearch,
             offset: reviewWindowOffset,
@@ -4437,7 +5026,7 @@ final class BackstageViewModel: ObservableObject {
                        ownerError == .timedOut {
                         self.reviewStatus = self.pendingLifecycleActionStatus(
                             "Review X",
-                            action: self.reviewWasteBasketPendingActions[action.id] ?? action,
+                            action: self.reviewWorkflow.wasteBasketPendingActions[action.id] ?? action,
                             availability: "Review remains available; check Activity for the full receipt."
                         )
                     } else {
@@ -4473,8 +5062,7 @@ final class BackstageViewModel: ObservableObject {
 
     func updateReviewCountry(_ value: String) {
         if value != reviewCountry {
-            reviewCountrySuggestionSeedAssetID = nil
-            reviewCountrySuggestionSeedValue = ""
+            reviewWorkflow.clearCountrySuggestionSeed()
         }
         reviewCountry = value
         scheduleReviewMetadataAutosave()
@@ -4485,8 +5073,16 @@ final class BackstageViewModel: ObservableObject {
         propagate: Bool = false,
         removalDirection: OwnerSelectionDirection = .next
     ) async {
-        guard !isRunningReview else {
-            reviewStatus = "Finish the current Review action first."
+        guard action == .approve ? canApproveReviewSelection : !isReviewMutationBlocked else {
+            reviewStatus = action == .approve
+                ? "The selected results are not ready for approval. Wait for AI to finish, retry failed AI, or Reject AI to use the original."
+                : "Finish the current Review action first."
+            return
+        }
+        if action == .approve, selectedReviewAssetIDs.contains(where: { id in
+            reviewItems.first(where: { $0.id == id }).map { requiresReviewAfter(for: $0) } == true
+        }) {
+            await approveReviewAfterSelection()
             return
         }
         if action != .editMetadata {
@@ -4497,6 +5093,7 @@ final class BackstageViewModel: ObservableObject {
             reviewStatus = "Select one or more Review items."
             return
         }
+        cancelReviewEnrichment()
         let reviewClickStartedAt = Date()
         // Approve submits the visible anchor draft in the same audited request.
         // The Owner pipeline resolves every other selected or propagated item
@@ -4514,8 +5111,8 @@ final class BackstageViewModel: ObservableObject {
                 ? reviewTitle
                 : nil
         let currentCountry = focusedReviewItem?.country ?? ""
-        let countrySuggestionIsUntouched = reviewCountrySuggestionSeedAssetID == anchor
-            && reviewCountrySuggestionSeedValue == reviewCountry
+        let countrySuggestionIsUntouched = reviewWorkflow.countrySuggestionSeedAssetID == anchor
+            && reviewWorkflow.countrySuggestionSeedValue == reviewCountry
         let countryDraft = action == .approve && countrySuggestionIsUntouched
             ? reviewCountry
             : approvalDraft?.country ?? reviewCountry
@@ -4549,6 +5146,7 @@ final class BackstageViewModel: ObservableObject {
             mode: reviewMode,
             stateFilters: reviewStateFilters,
             proposalAvailableOnly: reviewProposalAvailableOnly,
+            rawBackingOnly: reviewRawBackingOnly,
             mediaFilters: reviewMediaFilters,
             search: reviewSearch,
             offset: reviewWindowOffset,
@@ -4561,11 +5159,15 @@ final class BackstageViewModel: ObservableObject {
         if [.approve, .hide, .requestAI].contains(action) {
             reviewLastAction = action
         }
+        if action == .approve { isApprovingReview = true }
         isRunningReview = true
         reviewStatus = propagate
             ? "Propagating \(reviewActionLabel(action).lowercased()) through the two-hour shoot window…"
             : "Applying \(reviewActionLabel(action).lowercased())…"
-        defer { isRunningReview = false }
+        defer {
+            isRunningReview = false
+            if action == .approve { isApprovingReview = false }
+        }
         do {
             let result = try await fixtureService.applyReview(
                 action,
@@ -4578,8 +5180,12 @@ final class BackstageViewModel: ObservableObject {
                 country: approvalCountry,
                 proposalID: approvalProposalID,
                 aiReasons: action == .requestAI ? Array(reviewAIReasons).sorted() : [],
-                aiNote: action == .requestAI ? reviewAINote : ""
+                aiNote: action == .requestAI ? reviewAINote : "",
+                visualAIReasons: action == .requestAI ? visualRepairDefectCategories.map(\.rawValue).sorted() : []
             )
+            if action == .approve, reviewAIBatch?.work.fixtureID == selectedFixtureID {
+                reviewAIBatch?.approvedIDs.formUnion(Set(ids).intersection(reviewAIBatch?.ids ?? []))
+            }
             if action == .approve || action == .hide {
                 reviewAIReasons = []
                 reviewAINote = ""
@@ -4589,7 +5195,7 @@ final class BackstageViewModel: ObservableObject {
                     reviewProposalDrafts.removeValue(forKey: $0)
                     reviewProposalConflictIDs.remove($0)
                 }
-            } else if action == .requestAI {
+            } else if action == .requestAI && hasReviewMetadataAIDraft {
                 ids.forEach {
                     guard var draft = reviewProposalDrafts[$0], draft.isProposal else {
                         return
@@ -4607,6 +5213,7 @@ final class BackstageViewModel: ObservableObject {
                         mode: historyEntry.mode,
                         stateFilters: historyEntry.stateFilters,
                         proposalAvailableOnly: historyEntry.proposalAvailableOnly,
+                        rawBackingOnly: historyEntry.rawBackingOnly,
                         mediaFilters: historyEntry.mediaFilters,
                         search: historyEntry.search,
                         offset: historyEntry.offset,
@@ -4741,20 +5348,20 @@ final class BackstageViewModel: ObservableObject {
             }
             switch action {
             case .approve:
+                item.visualAIRequest = [:]
                 item.editorialState = "approved"
                 item.deliveryState = "needs-upload"
                 item.aiReasons = []
                 item.aiNote = ""
                 item.proposalReady = false
             case .hide:
+                item.visualAIRequest = [:]
                 item.placementState = "hidden"
                 item.aiReasons = []
                 item.aiNote = ""
                 item.proposalReady = false
             case .requestAI:
-                item.deliveryState = "not-ready"
-                item.proposalReady = false
-                item.proposalStatus = "superseded"
+                item = BackstageReviewWorkflowState.applying(after, to: item)
             case .returnToReview:
                 item.editorialState = "unreviewed"
                 item.deliveryState = "not-ready"
@@ -4795,6 +5402,9 @@ final class BackstageViewModel: ObservableObject {
                 retainingConsumedProposal: retainsCompletedAction
             )
         }
+        window.summary.availableProposals = max(0, window.summary.availableProposals
+            + window.items.filter(\.proposalReady).count
+            - (fixtureReviewWindow?.items.filter(\.proposalReady).count ?? 0))
         fixtureReviewWindow = window
     }
 
@@ -4840,7 +5450,7 @@ final class BackstageViewModel: ObservableObject {
                 )
             }
             guard let current = existingItems[change.assetID] else { continue }
-            let restored = applyReviewItemUpdate(current, from: change.review)
+            let restored = BackstageReviewWorkflowState.applying(change.review, to: current)
             window.summary.applyWorkflowStageTransition(
                 from: current.workflowStage,
                 to: restored.workflowStage
@@ -4848,88 +5458,14 @@ final class BackstageViewModel: ObservableObject {
         }
         window.items = items.map { current in
             guard let change = changesByID[current.id] else { return current }
-            return applyReviewItemUpdate(current, from: change.review)
+            return BackstageReviewWorkflowState.applying(change.review, to: current)
         }
+        window.summary.availableProposals = max(0, window.summary.availableProposals
+            + window.items.filter(\.proposalReady).count
+            - (fixtureReviewWindow?.items.filter(\.proposalReady).count ?? 0))
         fixtureReviewWindow = window
         hydrateReviewProposalDrafts(from: window.items)
         return true
-    }
-
-    private func applyReviewItemUpdate(
-        _ current: FixtureReviewItem,
-        from update: [String: JSONValue]
-    ) -> FixtureReviewItem {
-        var item = current
-        if let value = update["title"]?.stringValue { item.title = value }
-        if let value = update["caption"]?.stringValue { item.caption = value }
-        if let value = update["keywords"]?.arrayValue {
-            item.keywords = value.compactMap(\.stringValue)
-        }
-        if let value = update["rating"]?.intValue { item.rating = value }
-        if let value = update["color"]?.stringValue { item.color = value }
-        if let value = update["placementState"]?.stringValue {
-            item.placementState = value
-        }
-        if let value = update["editorialState"]?.stringValue {
-            item.editorialState = value
-        }
-        if let value = update["aiReasons"]?.arrayValue {
-            item.aiReasons = value.compactMap(\.stringValue)
-        }
-        if let value = update["aiNote"]?.stringValue { item.aiNote = value }
-        if let value = update["aiAttemptCount"]?.intValue {
-            item.aiAttemptCount = value
-        }
-        if let value = update["aiLastError"]?.stringValue {
-            item.aiLastError = value
-        }
-        if let value = update["proposalReady"]?.boolValue {
-            item.proposalReady = value
-        }
-        if let value = update["proposalContextAvailable"]?.boolValue {
-            item.proposalContextAvailable = value
-        }
-        if let value = update["proposalId"]?.stringValue {
-            item.proposalID = value
-        }
-        if let value = update["proposedTitle"]?.stringValue {
-            item.proposedTitle = value
-        }
-        if let value = update["proposedKeywords"]?.arrayValue {
-            item.proposedKeywords = value.compactMap(\.stringValue)
-        }
-        if let value = update["country"]?.stringValue {
-            item.country = value
-        }
-        if let value = update["proposedCountry"]?.stringValue {
-            item.proposedCountry = value
-        }
-        if let value = update["countryProposalSource"]?.stringValue {
-            item.countryProposalSource = value
-        }
-        if let value = update["proposalReason"]?.stringValue {
-            item.proposalReason = value
-        }
-        if let value = update["proposalStatus"]?.stringValue {
-            item.proposalStatus = value
-        }
-        if let value = update["requestedGeneratorModel"]?.stringValue {
-            item.requestedGeneratorModel = value
-        }
-        if let value = update["resolvedModel"]?.stringValue {
-            item.resolvedModel = value
-        }
-        if let value = update["reasoningEffort"]?.stringValue {
-            item.reasoningEffort = value
-        }
-        if let value = update["vision"]?.boolValue { item.vision = value }
-        if let value = update["modelLadder"]?.arrayValue {
-            item.modelLadder = value.compactMap(\.stringValue)
-        }
-        if let value = update["deliveryState"]?.stringValue {
-            item.deliveryState = value
-        }
-        return item
     }
 
     /// Local action retention must honor the same filters as a fresh Owner
@@ -4948,7 +5484,12 @@ final class BackstageViewModel: ObservableObject {
         } else {
             state = .picked
         }
-        guard reviewStateFilters.contains(state) else { return false }
+        guard item.editorialState != "approved" || reviewStateFilters.contains(.approved) else { return false }
+        guard state != .hidden || reviewStateFilters.contains(.hidden) else { return false }
+        let pendingStateMatches = reviewStateFilters.contains(state)
+            && !(state == .approved && item.deliveryState == "live")
+        guard pendingStateMatches
+            || (reviewStateFilters.contains(.uploaded) && item.deliveryState == "live") else { return false }
         guard retainingConsumedProposal || !reviewProposalAvailableOnly || item.proposalReady else {
             return false
         }
@@ -4976,6 +5517,9 @@ final class BackstageViewModel: ObservableObject {
                 to: .discovered
             )
         }
+        window.summary.availableProposals = max(0, window.summary.availableProposals
+            + window.items.filter(\.proposalReady).count
+            - (fixtureReviewWindow?.items.filter(\.proposalReady).count ?? 0))
         fixtureReviewWindow = window
         let orderedIDs = window.items.map(\.id)
         let replacementID = orderedIDs.indices.contains(preferredIndex)
@@ -4997,6 +5541,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func undoLastReviewAction() async {
+        guard !isPhotosMaintenanceActive, !isRunningReview else { return }
         guard !reviewWasteBasketQueueing else {
             reviewStatus = "Finish queueing the current Waste Basket action before undoing it."
             return
@@ -5009,6 +5554,7 @@ final class BackstageViewModel: ObservableObject {
             reviewStatus = "This Waste Basket action must finish before its Undo can be queued."
             return
         }
+        cancelReviewEnrichment()
         let reviewClickStartedAt = Date()
         isRunningReview = true
         reviewStatus = "Undoing \(entry.label.lowercased())…"
@@ -5027,6 +5573,7 @@ final class BackstageViewModel: ObservableObject {
                     reviewMode = entry.mode
                     reviewStateFilters = entry.stateFilters
                     reviewProposalAvailableOnly = entry.proposalAvailableOnly
+                    reviewRawBackingOnly = entry.rawBackingOnly
                     reviewMediaFilters = entry.mediaFilters
                     reviewSearch = entry.search
                     reviewWindowOffset = entry.offset
@@ -5063,7 +5610,7 @@ final class BackstageViewModel: ObservableObject {
                            ownerError == .timedOut {
                             self.reviewStatus = self.pendingLifecycleActionStatus(
                                 "Review Undo",
-                                action: self.reviewWasteBasketPendingActions[action.id] ?? action,
+                                action: self.reviewWorkflow.wasteBasketPendingActions[action.id] ?? action,
                                 availability: "Review remains available; check Activity for the full receipt."
                             )
                         } else {
@@ -5098,6 +5645,7 @@ final class BackstageViewModel: ObservableObject {
                     reviewMode = entry.mode
                     reviewStateFilters = entry.stateFilters
                     reviewProposalAvailableOnly = entry.proposalAvailableOnly
+                    reviewRawBackingOnly = entry.rawBackingOnly
                     reviewMediaFilters = [.photos]
                     reviewSearch = entry.search
                     reviewWindowOffset = entry.offset
@@ -5118,6 +5666,7 @@ final class BackstageViewModel: ObservableObject {
                 reviewMode = entry.mode
                 reviewStateFilters = entry.stateFilters
                 reviewProposalAvailableOnly = entry.proposalAvailableOnly
+                reviewRawBackingOnly = entry.rawBackingOnly
                 reviewMediaFilters = [.photos]
                 reviewSearch = entry.search
                 reviewWindowOffset = entry.offset
@@ -5135,6 +5684,7 @@ final class BackstageViewModel: ObservableObject {
                         mode: entry.mode,
                         stateFilters: entry.stateFilters.map(\.rawValue).sorted(),
                         proposalAvailableOnly: entry.proposalAvailableOnly,
+                        rawBackingOnly: entry.rawBackingOnly,
                         mediaFilters: [CullingMediaFilter.photos.rawValue],
                         offset: entry.offset,
                         limit: reviewWindowLimit,
@@ -5185,30 +5735,25 @@ final class BackstageViewModel: ObservableObject {
 
     private func beginReviewWasteBasketAction(_ action: OwnerAction) {
         reviewWasteBasketPendingActionIDs.insert(action.id)
-        reviewWasteBasketPendingActions[action.id] = action
-        reviewWasteBasketPendingActionOrder.removeAll { $0 == action.id }
-        reviewWasteBasketPendingActionOrder.append(action.id)
+        reviewWorkflow.beginWasteBasketAction(action)
         refreshLatestReviewWasteBasketAction()
     }
 
     private func updateReviewWasteBasketAction(_ action: OwnerAction) {
         guard reviewWasteBasketPendingActionIDs.contains(action.id) else { return }
-        reviewWasteBasketPendingActions[action.id] = action
+        reviewWorkflow.updateWasteBasketAction(action)
         refreshLatestReviewWasteBasketAction()
     }
 
     private func finishReviewWasteBasketAction(_ actionID: String) {
         reviewWasteBasketPendingActionIDs.remove(actionID)
-        reviewWasteBasketPendingActions.removeValue(forKey: actionID)
-        reviewWasteBasketPendingActionOrder.removeAll { $0 == actionID }
+        reviewWorkflow.finishWasteBasketAction(actionID)
         refreshLatestReviewWasteBasketAction()
     }
 
     private func refreshLatestReviewWasteBasketAction() {
-        reviewWasteBasketPendingActionID = reviewWasteBasketPendingActionOrder.last
-        reviewWasteBasketPendingAction = reviewWasteBasketPendingActionID.flatMap {
-            reviewWasteBasketPendingActions[$0]
-        }
+        reviewWasteBasketPendingAction = reviewWorkflow.latestWasteBasketAction
+        reviewWasteBasketPendingActionID = reviewWasteBasketPendingAction?.id
     }
 
     /// Reinsert same-session Review X items without a full queue reload. The
@@ -5231,6 +5776,9 @@ final class BackstageViewModel: ObservableObject {
             items.insert(item, at: index)
         }
         window.items = items
+        window.summary.availableProposals = max(0, window.summary.availableProposals
+            + window.items.filter(\.proposalReady).count
+            - (fixtureReviewWindow?.items.filter(\.proposalReady).count ?? 0))
         fixtureReviewWindow = window
         hydrateReviewProposalDrafts(from: entry.reviewItems)
         let orderedIDs = items.map(\.id)
@@ -5265,6 +5813,9 @@ final class BackstageViewModel: ObservableObject {
         }
         let removedIDs = Set(entry.wasteBasketMediaIDs)
         window.items.removeAll { removedIDs.contains($0.id) }
+        window.summary.availableProposals = max(0, window.summary.availableProposals
+            + window.items.filter(\.proposalReady).count
+            - (fixtureReviewWindow?.items.filter(\.proposalReady).count ?? 0))
         fixtureReviewWindow = window
         let orderedIDs = window.items.map(\.id)
         let preferredIndex = entry.reviewItemIndexes.values.min() ?? 0
@@ -5317,14 +5868,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func scheduleReviewAIStatusRefresh() {
-        reviewAIStatusRefreshTask?.cancel()
-        reviewAIStatusRefreshGeneration += 1
-        let generation = reviewAIStatusRefreshGeneration
+        let generation = reviewWorkflow.beginAIStatusRefresh()
         aiProposalStatus = "Refreshing AI status…"
-        reviewAIStatusRefreshTask = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
             await self.refreshAIStatus(forGeneration: generation)
         }
+        reviewWorkflow.installAIStatusRefreshTask(task)
     }
 
     func refreshAIStatus() async {
@@ -5335,30 +5885,19 @@ final class BackstageViewModel: ObservableObject {
         do {
             let status = try await fixtureService.aiStatus()
             guard !Task.isCancelled else { return }
-            if let generation, generation != reviewAIStatusRefreshGeneration {
+            if let generation, !reviewWorkflow.ownsAIStatusRefresh(generation) {
                 return
             }
             fixtureAIStatus = status
-            reviewAIAvailabilityToken = Self.aiAvailabilityToken(for: status)
-            guard let status = fixtureAIStatus else { return }
-            if let run = status.run, status.active {
-                aiProposalStatus = [
-                    "\(run.processed.formatted()) of \(run.requested.formatted()) processed",
-                    "\(run.proposed.formatted()) proposed",
-                    "\(run.failed.formatted()) failed",
-                    "\(run.remaining.formatted()) remaining",
-                    "\(Int(run.elapsedSeconds).formatted())s elapsed",
-                ].joined(separator: " • ")
-            } else if status.ready > 0 {
-                aiProposalStatus = "\(status.ready.formatted()) new proposal\(status.ready == 1 ? "" : "s") ready."
-            } else if status.requested > 0 {
-                aiProposalStatus = "\(status.requested.formatted()) requested item\(status.requested == 1 ? "" : "s") waiting for the next AI pass."
-            } else {
-                aiProposalStatus = "No requested AI work is waiting."
-            }
+            reviewWorkflow.recordAIAvailability(status)
+            if status.active { reviewWorkflow.aiPassStartFailure = nil }
+            aiProposalStatus = status.progressMessage(
+                starting: isRunningAIPass, startupFailure: reviewWorkflow.aiPassStartFailure,
+                availableInReview: readyAIProposalCount
+            )
         } catch {
             guard !isTransientCancellation(error) else { return }
-            if let generation, generation != reviewAIStatusRefreshGeneration {
+            if let generation, !reviewWorkflow.ownsAIStatusRefresh(generation) {
                 return
             }
             aiProposalStatus = "AI status unavailable: \(error)"
@@ -5370,59 +5909,67 @@ final class BackstageViewModel: ObservableObject {
     /// frontier changes; clean arrivals hydrate as drafts, while the loader
     /// preserves the current page, selection, focus, and draft text.
     func refreshReviewAIAvailability() async {
-        let previousToken = reviewAIAvailabilityToken
+        let previousToken = reviewWorkflow.aiAvailabilityToken
         await refreshAIStatus()
-        let availabilityChanged = previousToken != reviewAIAvailabilityToken
-        let hasAvailableProposals = readyAIProposalCount > 0
+        let availabilityChanged = reviewWorkflow.aiAvailabilityChanged(from: previousToken)
+        let hasAvailableResults = (fixtureAIStatus?.ready ?? 0) > 0
             || (fixtureAIStatus?.run?.proposed ?? 0) > 0
-        guard availabilityChanged || reviewAIWindowRefreshPending else { return }
-        guard hasAvailableProposals,
+            || (fixtureAIStatus?.run?.failed ?? 0) > 0
+        guard availabilityChanged || reviewWorkflow.aiWindowRefreshPending else { return }
+        guard hasAvailableResults,
               !selectedFixtureID.isEmpty,
               fixtureReviewWindow != nil
         else { return }
         guard !isRunningReview else {
-            reviewAIWindowRefreshPending = true
+            reviewWorkflow.deferAIWindowRefresh()
             return
         }
-        reviewAIWindowRefreshPending = false
+        reviewWorkflow.consumeAIWindowRefresh()
         await loadFixtureReviewWindow()
     }
 
-    private static func aiAvailabilityToken(for status: FixtureAIStatus) -> String {
-        [
-            String(status.ready),
-            status.run?.id ?? "",
-            String(status.run?.proposed ?? 0),
-            status.run?.status ?? "",
-        ].joined(separator: "|")
-    }
-
-    func runAIProposalPass() async {
-        if isRunningAIPass {
-            await refreshAIStatus()
+    func runAIProposalPass(trigger: String = "manual") async {
+        guard !isRunningAIPass, !isPhotosMaintenanceActive else { return }
+        guard !isUpdateOperationInProgress else {
+            aiProposalStatus = "Finish the Backstage update before starting an AI pass."
             return
         }
-        await refreshAIStatus()
-        guard (fixtureAIStatus?.requested ?? 0) > 0 else {
-            aiProposalStatus = "No requested AI work is waiting."
+        guard !isCloudWorkflowActive, !isExternalEditOperationInProgress else {
+            aiProposalStatus = "Finish the current cloud or external-edit workflow before starting an AI pass."
             return
         }
         isRunningAIPass = true
+        reviewWorkflow.aiPassStartFailure = nil
         aiPassMonitoringDetached = false
         aiProposalStatus = "Starting or attaching to the requested AI pass…"
         defer { isRunningAIPass = false }
+
         do {
-            fixtureAIStatus = try await fixtureService.startAIPass()
-            repeat {
+            fixtureAIStatus = try await fixtureService.aiStatus()
+            guard (fixtureAIStatus?.requested ?? 0) > 0 || fixtureAIStatus?.active == true else {
+                aiProposalStatus = "No requested AI work is waiting."
+                return
+            }
+            aiProposalStatus = "Preparing requested previews and waiting for the AI worker to claim the queue…"
+            fixtureAIStatus = try await fixtureService.startAIPass(trigger: trigger)
+            aiProposalStatus = fixtureAIStatus?.progressMessage(availableInReview: readyAIProposalCount) ?? "Checking AI run receipt…"
+            while fixtureAIStatus?.active == true {
                 try await Task.sleep(for: .seconds(2))
                 guard !aiPassMonitoringDetached else { return }
-                fixtureAIStatus = try await fixtureService.aiStatus()
-                await refreshAIStatus()
-            } while fixtureAIStatus?.active == true
-            await loadFixtureReviewWindow(preferredAssetID: reviewSelection.focusedID)
+                let status = try await fixtureService.aiStatus()
+                fixtureAIStatus = status
+                // Leave the arrival frontier for the Review refresh loop to consume.
+                aiProposalStatus = status.progressMessage(availableInReview: readyAIProposalCount)
+            }
         } catch {
-            aiProposalStatus = "AI pass failed to start: \(error)"
+            let message = isTransientCancellation(error)
+                ? "AI pass monitoring stopped. Refresh status before starting another run."
+                : "AI pass failed: \(userFacingMessage(for: error))"
+            reviewWorkflow.aiPassStartFailure = message
+            aiProposalStatus = message
         }
+        guard !Task.isCancelled else { return }
+        await loadFixtureReviewWindow(preferredAssetID: reviewSelection.focusedID)
     }
 
     /// Stop only Backstage's progress monitor after the durable AI worker has
@@ -5438,6 +5985,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func cancelAIProposalPass() async {
+        guard !isCancellingAIPass else { return }
+        guard isAIPassActive else {
+            aiProposalStatus = "No AI proposal pass is currently active."
+            return
+        }
+        isCancellingAIPass = true
+        aiProposalStatus = "Requesting AI pass cancellation…"
+        defer { isCancellingAIPass = false }
         do {
             fixtureAIStatus = try await fixtureService.cancelAIPass()
             if fixtureAIStatus?.active == true {
@@ -5452,9 +6007,17 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadAIProposals(replacingConflicts: Bool = false) async {
+        guard !isLoadingAIProposals else { return }
+        isLoadingAIProposals = true
+        aiProposalStatus = replacingConflicts
+            ? "Replacing conflicting AI proposal drafts…"
+            : "Loading completed AI proposal drafts…"
+        defer { isLoadingAIProposals = false }
         preserveCurrentReviewDraft()
+        let proposalFixtureID = selectedFixtureID
         do {
-            let proposals = try await fixtureService.aiProposals(includeLoaded: false)
+            let proposals = try await fixtureService.aiProposals(fixtureID: proposalFixtureID, includeLoaded: false)
+            guard selectedFixtureID == proposalFixtureID else { return }
             var loadedProposalIDs: [String] = []
             var conflicts: Set<String> = []
             for proposal in proposals {
@@ -5500,9 +6063,11 @@ final class BackstageViewModel: ObservableObject {
 
     func restoreLoadedAIProposalDrafts() async {
         preserveCurrentReviewDraft()
+        let proposalFixtureID = selectedFixtureID
         do {
-            let proposals = try await fixtureService.aiProposals(includeLoaded: true)
+            let proposals = try await fixtureService.aiProposals(fixtureID: proposalFixtureID, includeLoaded: true)
                 .filter { $0.status == "loaded" }
+            guard selectedFixtureID == proposalFixtureID else { return }
             var restored = 0
             for proposal in proposals where reviewProposalDrafts[proposal.assetID] == nil {
                 reviewProposalDrafts[proposal.assetID] = ReviewMetadataDraft(
@@ -5532,24 +6097,33 @@ final class BackstageViewModel: ObservableObject {
 
     func requestReviewThumbnail(for item: FixtureReviewItem) {
         guard reviewThumbnails[item.id] == nil,
-              reviewThumbnailTasks[item.id] == nil
+              reviewWorkflow.thumbnailTasks[item.id] == nil
         else { return }
-        reviewThumbnailTasks[item.id] = Task { [weak self] in
+        let token = UUID()
+        reviewWorkflow.thumbnailTaskTokens[item.id] = token
+        reviewWorkflow.thumbnailTasks[item.id] = Task { [weak self] in
             guard let self else { return }
             await self.loadReviewThumbnail(for: item)
-            self.reviewThumbnailTasks[item.id] = nil
+            guard self.reviewWorkflow.thumbnailTaskTokens[item.id] == token else { return }
+            self.reviewWorkflow.thumbnailTasks[item.id] = nil
+            self.reviewWorkflow.thumbnailTaskTokens[item.id] = nil
         }
     }
 
     func loadReviewThumbnail(for item: FixtureReviewItem) async {
         guard reviewThumbnails[item.id] == nil else { return }
+        let fixtureID = selectedFixtureID
+        let token = reviewWorkflow.thumbnailTaskTokens[item.id]
         for attempt in 0..<3 {
             guard !Task.isCancelled else { return }
             do {
-                let preview = try await photoLibrary.preview(
-                    localIdentifier: item.photoLibraryIdentifier,
+                let preview = try await previewForAsset(
+                    forAssetID: item.id,
+                    preferredIdentifier: item.photoLibraryIdentifier,
                     maxPixelSize: 420
                 )
+                guard !Task.isCancelled, fixtureID == selectedFixtureID,
+                      reviewWorkflow.thumbnailTaskTokens[item.id] == token else { return }
                 guard let image = NSImage(data: preview.jpegData) else {
                     if attempt < 2 {
                         try? await Task.sleep(for: .milliseconds(180))
@@ -5598,7 +6172,12 @@ final class BackstageViewModel: ObservableObject {
                         preferredIdentifier: item.photoLibraryIdentifier,
                         maxPixelSize: 4_000
                     )
-                    await learnQuickLookEquipment(from: preview, for: item.id)
+                    await learnEquipment(
+                        from: preview,
+                        for: item.id,
+                        preferredIdentifier: item.photoLibraryIdentifier,
+                        allowICloudDownloads: true
+                    )
                     await learnCurrentImageByteCount(
                         from: preview,
                         for: item.id,
@@ -5620,7 +6199,241 @@ final class BackstageViewModel: ObservableObject {
         }
     }
 
-    private func syncReviewDraft() {
+    func requestExternalEdit(with editor: ExternalEditorProfile) {
+        requestExternalEdit(with: editor, assetIDs: selectedReviewAssetIDs)
+    }
+
+    func announceExternalEdit(_ message: String) {
+        externalEdit.announce(message)
+        cullingStatus = message
+        reviewStatus = message
+        nativeUploadStatus = message
+        metadataReviewStatus = message
+    }
+
+    func requestExternalEdit(with editor: ExternalEditorProfile, assetIDs: [String]) {
+        guard !isPhotosMaintenanceActive, !isCloudWorkflowActive, !isAIPassActive, !isUpdateOperationInProgress,
+              !externalEdit.isPreparing, !externalEdit.isImporting else {
+            announceExternalEdit("Finish the current external-edit action first.")
+            return
+        }
+        let orderedIDs = assetIDs.reduce(into: [String]()) { result, id in
+            if !id.isEmpty, !result.contains(id) { result.append(id) }
+        }
+        guard externalEdit.activeJob == nil, !orderedIDs.isEmpty else {
+            announceExternalEdit(externalEdit.activeJob == nil
+                ? "Select one or more still photos."
+                : "Finish or cancel the current external edit before starting another.")
+            return
+        }
+        UserDefaults.standard.set(editor.applicationURL.path, forKey: "externalEditor.applicationPath")
+        UserDefaults.standard.set(editor.name, forKey: "externalEditor.name")
+        externalEdit.isPreparing = true
+        announceExternalEdit(orderedIDs.count == 1
+            ? "Preparing the original for \(editor.name)…"
+            : "Preparing \(orderedIDs.count.formatted()) ordered originals for \(editor.name)…")
+        Task { [weak self] in
+            await self?.performExternalEdit(editor: editor, assetIDs: orderedIDs)
+        }
+    }
+
+    func chooseExternalEditor(for assetIDs: [String]) {
+        announceExternalEdit("Choose the application that should receive the selected originals.")
+        let panel = NSOpenPanel()
+        panel.title = assetIDs.count > 1
+            ? "Choose an app for a panorama or composite"
+            : "Choose an app to edit this photo"
+        panel.prompt = "Choose"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.application]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            announceExternalEdit("External editor selection cancelled.")
+            return
+        }
+        requestExternalEdit(
+            with: ExternalEditorProfile(
+                name: FileManager.default.displayName(atPath: url.path)
+                    .replacingOccurrences(of: ".app", with: ""),
+                bundleIdentifier: Bundle(url: url)?.bundleIdentifier ?? "",
+                applicationURL: url
+            ),
+            assetIDs: assetIDs
+        )
+    }
+
+    func chooseExternalEditReturnDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose where finished edits will be exported"
+        panel.prompt = "Use This Folder"
+        panel.directoryURL = externalEditReturnDirectory
+            ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            announceExternalEdit("Return-folder selection cancelled; the current folder is unchanged.")
+            return
+        }
+        UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "externalEditor.returnDirectory")
+        announceExternalEdit("Finished edits will return from \(url.lastPathComponent).")
+    }
+
+    func chooseExternalEditReturn() {
+        guard canReceiveExternalEditReturn else {
+            announceExternalEdit("Finish the current operation before receiving an external edit.")
+            return
+        }
+        guard let job = externalEdit.activeJob else {
+            announceExternalEdit("There is no active external edit to receive.")
+            return
+        }
+        announceExternalEdit("Choose the finished file for \(externalEdit.activeLabel ?? job.editor.name).")
+        let panel = NSOpenPanel()
+        panel.title = "Return finished work to Review"
+        panel.prompt = "Return to Review"
+        panel.directoryURL = externalEditReturnDirectory ?? job.returnDirectory
+        panel.allowedContentTypes = [.image]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            announceExternalEdit("The external edit remains active; no returned file was selected.")
+            return
+        }
+        requestExternalEditReturn(from: url)
+    }
+
+    private func performExternalEdit(
+        editor: ExternalEditorProfile,
+        assetIDs: [String]
+    ) async {
+        defer { externalEdit.isPreparing = false }
+        guard let externalEditJobStore else {
+            announceExternalEdit("Owner.sqlite is unavailable for external editing.")
+            return
+        }
+        var job: ExternalEditJob?
+        do {
+            let sources = try externalEditJobStore.resolveSources(assetIDs: assetIDs, fixtureID: selectedFixtureID)
+            let kind: ExternalEditKind = sources.count == 1 ? .edit : .create
+            job = try externalEditJobStore.createJob(
+                fixtureID: selectedFixtureID,
+                kind: kind,
+                editor: editor,
+                sources: sources,
+                now: Date()
+            )
+            externalEdit.activeJob = job
+            guard let job else { throw ExternalEditJobError.jobNotFound }
+            var receipts: [PhotoExportReceipt] = []
+            for source in sources {
+                announceExternalEdit("Exporting original \(receipts.count + 1) of \(sources.count) for \(editor.name)…")
+                receipts.append(try await exportOriginalForAsset(
+                    forAssetID: source.assetID,
+                    preferredIdentifier: source.photoLibraryIdentifier,
+                    to: job.inputDirectory,
+                    strictMaster: true
+                ))
+            }
+            let prepared = try externalEditJobStore.recordPrepared(
+                jobID: job.id,
+                receipts: receipts,
+                now: Date()
+            )
+            announceExternalEdit("Opening \(receipts.count.formatted()) original\(receipts.count == 1 ? "" : "s") in \(editor.name)…")
+            try await openInExternalEditor(
+                receipts.map(\.destination),
+                applicationURL: editor.applicationURL
+            )
+            let launched = try externalEditJobStore.recordLaunched(jobID: prepared.id, now: Date())
+            externalEdit.activeJob = launched
+            let openedSubject = receipts.count == 1
+                ? receipts[0].filename
+                : "\(receipts.count.formatted()) ordered originals"
+            announceExternalEdit(kind == .edit
+                ? "Opened \(openedSubject) in \(editor.name). Export the finished JPG or TIFF, then choose Return finished file."
+                : "Opened \(openedSubject) in \(editor.name). Export one finished panorama or composite, then choose Return finished file.")
+        } catch {
+            if let job {
+                try? externalEditJobStore.fail(
+                    jobID: job.id,
+                    message: userFacingMessage(for: error),
+                    now: Date()
+                )
+            }
+            externalEdit.activeJob = nil
+            announceExternalEdit("External edit failed: \(userFacingMessage(for: error))")
+        }
+    }
+
+    func requestExternalEditReturn(from sourceURL: URL) {
+        guard !isPhotosMaintenanceActive, !isCloudWorkflowActive, !isAIPassActive, !isUpdateOperationInProgress,
+              !externalEdit.isImporting, !externalEdit.isPreparing else {
+            announceExternalEdit("Finish the current external-edit action first.")
+            return
+        }
+        guard let job = externalEdit.activeJob else {
+            announceExternalEdit("There is no active external edit to receive.")
+            return
+        }
+        externalEdit.isImporting = true
+        announceExternalEdit("Verifying and returning the finished file to Review…")
+        Task { [weak self] in
+            await self?.performExternalEditReturn(job: job, sourceURL: sourceURL)
+        }
+    }
+
+    func requestCancelExternalEdit() {
+        guard let job = externalEdit.activeJob,
+              !isExternalEditOperationInProgress else { return }
+        externalEdit.isPreparing = true
+        announceExternalEdit("Cancelling \(externalEdit.activeLabel ?? "the external edit job")…")
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.externalEdit.isPreparing = false }
+            do {
+                try self.externalEditJobStore?.cancel(jobID: job.id, now: Date())
+                self.externalEdit.activeJob = nil
+                self.announceExternalEdit("External edit cancelled. Prepared working copies remain recoverable.")
+            } catch {
+                self.announceExternalEdit("Could not cancel external edit: \(self.userFacingMessage(for: error))")
+            }
+        }
+    }
+
+    func revealExternalEditReturnFolder() {
+        guard let job = externalEdit.activeJob,
+              let directory = externalEditReturnDirectory else { return }
+        announceExternalEdit("Opened \(directory.lastPathComponent), the return folder for \(job.editor.name).")
+        _ = openExternalURL(directory)
+    }
+
+    private func openInExternalEditor(
+        _ fileURLs: [URL],
+        applicationURL: URL
+    ) async throws {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            NSWorkspace.shared.open(
+                fileURLs,
+                withApplicationAt: applicationURL,
+                configuration: configuration
+            ) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    func syncReviewDraft() {
         guard let item = focusedReviewItem else {
             clearReviewDraft()
             return
@@ -5628,23 +6441,24 @@ final class BackstageViewModel: ObservableObject {
         let draft = reviewProposalDrafts[item.id]
         if let draft {
             reviewCountry = draft.country
-            reviewCountrySuggestionSeedAssetID = nil
-            reviewCountrySuggestionSeedValue = ""
+            reviewWorkflow.clearCountrySuggestionSeed()
         } else if item.country.isEmpty, !item.suggestedCountry.isEmpty {
             reviewCountry = item.suggestedCountry
-            reviewCountrySuggestionSeedAssetID = item.id
-            reviewCountrySuggestionSeedValue = item.suggestedCountry
+            reviewWorkflow.setCountrySuggestionSeed(
+                assetID: item.id,
+                value: item.suggestedCountry
+            )
         } else {
             reviewCountry = item.country
-            reviewCountrySuggestionSeedAssetID = nil
-            reviewCountrySuggestionSeedValue = ""
+            reviewWorkflow.clearCountrySuggestionSeed()
         }
         reviewTitle = draft?.title ?? item.title
         reviewKeywords = (draft?.keywords ?? item.keywords).joined(separator: ", ")
+        visualRepairDefectCategories = Set(item.visualAIReasons.compactMap(VisualRepairDefectCategory.init(rawValue:)))
         let hasActiveAIRequest = item.editorialState == "requesting-ai"
         reviewAIReasons = hasActiveAIRequest ? Set(item.aiReasons) : []
         reviewAINote = hasActiveAIRequest ? item.aiNote : ""
-        if hasActiveAIRequest {
+        if hasActiveAIRequest || !item.visualAIReasons.isEmpty {
             reviewLastAction = .requestAI
         } else if item.placementState == "hidden" {
             reviewLastAction = .hide
@@ -5658,62 +6472,33 @@ final class BackstageViewModel: ObservableObject {
     /// proposal draft; a manual draft remains visible and is surfaced as a
     /// conflict for the explicit replacement action.
     private func hydrateReviewProposalDrafts(from items: [FixtureReviewItem]) {
-        var conflicts = reviewProposalConflictIDs
-        for item in items
-        where item.proposalContextAvailable && !item.proposalID.isEmpty {
-            if let existing = reviewProposalDrafts[item.id] {
-                if existing.proposalID == item.proposalID {
-                    var refreshed = existing
-                    refreshed.proposalStatus = item.proposalStatus
-                    refreshed.requestedGeneratorModel = item.requestedGeneratorModel
-                    refreshed.resolvedModel = item.resolvedModel
-                    refreshed.reasoningEffort = item.reasoningEffort
-                    refreshed.vision = item.vision
-                    reviewProposalDrafts[item.id] = refreshed
-                    conflicts.remove(item.id)
-                    continue
-                }
-                if !existing.isProposal || existing.hasManualEdits {
-                    conflicts.insert(item.id)
-                    continue
-                }
-            }
-            reviewProposalDrafts[item.id] = ReviewMetadataDraft(
-                country: item.proposedCountry.isEmpty ? item.country : item.proposedCountry,
-                title: item.proposedTitle,
-                keywords: item.proposedKeywords,
-                proposalID: item.proposalID,
-                proposalReason: item.proposalReason,
-                proposalStatus: item.proposalStatus,
-                requestedGeneratorModel: item.requestedGeneratorModel,
-                resolvedModel: item.resolvedModel,
-                reasoningEffort: item.reasoningEffort,
-                vision: item.vision
-            )
-            conflicts.remove(item.id)
-        }
-        reviewProposalConflictIDs = conflicts
+        BackstageReviewWorkflowState.hydrateProposalDrafts(
+            from: items,
+            drafts: &reviewProposalDrafts,
+            conflicts: &reviewProposalConflictIDs
+        )
     }
 
     private func clearReviewDraft() {
+        visualRepairDefectCategories = []
         reviewTitle = ""
         reviewKeywords = ""
         reviewCountry = ""
-        reviewCountrySuggestionSeedAssetID = nil
-        reviewCountrySuggestionSeedValue = ""
+        reviewWorkflow.clearCountrySuggestionSeed()
         reviewAIReasons = []
         reviewAINote = ""
     }
 
-    private func preserveCurrentReviewDraft() {
+    func preserveCurrentReviewDraft() {
         guard let item = focusedReviewItem else { return }
         let title = reviewTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let keywords = parsedReviewKeywords()
         let visibleCountry = reviewCountry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let country = reviewCountrySuggestionSeedAssetID == item.id
-            && reviewCountrySuggestionSeedValue == visibleCountry
-            ? item.country
-            : visibleCountry
+        let country = reviewWorkflow.preservedCountry(
+            assetID: item.id,
+            visibleCountry: visibleCountry,
+            storedCountry: item.country
+        )
         if let existing = reviewProposalDrafts[item.id], existing.isProposal {
             reviewProposalDrafts[item.id] = ReviewMetadataDraft(
                 country: country,
@@ -5753,30 +6538,23 @@ final class BackstageViewModel: ObservableObject {
             return
         }
         guard reviewMetadataAutosaveIsNeeded else { return }
-        hasPendingReviewMetadataAutosave = true
-        let taskToken = UUID()
-        reviewMetadataAutosaveTaskToken = taskToken
-        reviewMetadataAutosaveTask = Task { [weak self] in
+        let taskToken = reviewWorkflow.beginMetadataAutosave()
+        let task = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, let self else { return }
             guard self.focusedReviewItem?.id == assetID else { return }
-            if self.isRunningReview {
+            if self.isReviewMutationBlocked {
                 self.scheduleReviewMetadataAutosave()
                 return
             }
             await self.saveReviewMetadataIfNeeded()
-            guard self.reviewMetadataAutosaveTaskToken == taskToken else { return }
-            self.reviewMetadataAutosaveTask = nil
-            self.reviewMetadataAutosaveTaskToken = nil
-            self.hasPendingReviewMetadataAutosave = false
+            self.reviewWorkflow.finishMetadataAutosave(taskToken)
         }
+        reviewWorkflow.installMetadataAutosaveTask(task)
     }
 
-    private func cancelReviewMetadataAutosave() {
-        reviewMetadataAutosaveTask?.cancel()
-        reviewMetadataAutosaveTask = nil
-        reviewMetadataAutosaveTaskToken = nil
-        hasPendingReviewMetadataAutosave = false
+    func cancelReviewMetadataAutosave() {
+        reviewWorkflow.cancelMetadataAutosave()
     }
 
     private func saveReviewMetadataIfNeeded() async {
@@ -5877,13 +6655,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func undoLastCullingDecision() async {
+        guard !isPhotosMaintenanceActive, !cullingWasteBasketQueueing else { return }
         guard let entry = cullingHistory.last else {
             cullingStatus = "Nothing to undo in this Backstage session."
             return
         }
         if !entry.wasteBasketMediaIDs.isEmpty {
             if cullingWasteBasketPendingActionIDs.contains(entry.wasteBasketActionID),
-               let pendingAction = cullingWasteBasketPendingActions[entry.wasteBasketActionID] {
+               let pendingAction = galleryWorkflow.wasteBasketPendingActions[entry.wasteBasketActionID] {
                 cullingHistory.removeLast()
                 let restoredLocally = selectedFixtureID == entry.fixtureID
                     && restoreWasteBasketCullingEntryInCurrentWindow(entry)
@@ -5933,7 +6712,7 @@ final class BackstageViewModel: ObservableObject {
                            ownerError == .timedOut {
                             self.cullingStatus = self.pendingLifecycleActionStatus(
                                 "Culling Undo",
-                                action: self.cullingWasteBasketPendingActions[action.id] ?? action,
+                                action: self.galleryWorkflow.wasteBasketPendingActions[action.id] ?? action,
                                 availability: "Culling remains available; check Activity for the full receipt."
                             )
                         } else {
@@ -6066,7 +6845,8 @@ final class BackstageViewModel: ObservableObject {
     }
 
     var canUndoCurrentSection: Bool {
-        switch selection ?? .overview {
+        guard !isPhotosMaintenanceActive else { return false }
+        return switch selection ?? .overview {
         case .culling:
             !cullingHistory.isEmpty
         case .review:
@@ -6190,7 +6970,7 @@ final class BackstageViewModel: ObservableObject {
                    ownerError == .timedOut {
                     self.cullingStatus = self.pendingLifecycleActionStatus(
                         "Culling Undo",
-                        action: self.cullingWasteBasketPendingActions[action.id] ?? action,
+                        action: self.galleryWorkflow.wasteBasketPendingActions[action.id] ?? action,
                         availability: "Culling remains available; check Activity for the full receipt."
                     )
                 } else {
@@ -6214,29 +6994,29 @@ final class BackstageViewModel: ObservableObject {
 
     private func beginCullingWasteBasketAction(_ action: OwnerAction) {
         cullingWasteBasketPendingActionIDs.insert(action.id)
-        cullingWasteBasketPendingActions[action.id] = action
-        cullingWasteBasketPendingActionOrder.removeAll { $0 == action.id }
-        cullingWasteBasketPendingActionOrder.append(action.id)
+        galleryWorkflow.wasteBasketPendingActions[action.id] = action
+        galleryWorkflow.wasteBasketPendingActionOrder.removeAll { $0 == action.id }
+        galleryWorkflow.wasteBasketPendingActionOrder.append(action.id)
         refreshLatestCullingWasteBasketAction()
     }
 
     private func updateCullingWasteBasketAction(_ action: OwnerAction) {
         guard cullingWasteBasketPendingActionIDs.contains(action.id) else { return }
-        cullingWasteBasketPendingActions[action.id] = action
+        galleryWorkflow.wasteBasketPendingActions[action.id] = action
         refreshLatestCullingWasteBasketAction()
     }
 
     private func finishCullingWasteBasketAction(_ actionID: String) {
         cullingWasteBasketPendingActionIDs.remove(actionID)
-        cullingWasteBasketPendingActions.removeValue(forKey: actionID)
-        cullingWasteBasketPendingActionOrder.removeAll { $0 == actionID }
+        galleryWorkflow.wasteBasketPendingActions.removeValue(forKey: actionID)
+        galleryWorkflow.wasteBasketPendingActionOrder.removeAll { $0 == actionID }
         refreshLatestCullingWasteBasketAction()
     }
 
     private func refreshLatestCullingWasteBasketAction() {
-        cullingWasteBasketPendingActionID = cullingWasteBasketPendingActionOrder.last
+        cullingWasteBasketPendingActionID = galleryWorkflow.wasteBasketPendingActionOrder.last
         cullingWasteBasketPendingAction = cullingWasteBasketPendingActionID.flatMap {
-            cullingWasteBasketPendingActions[$0]
+            galleryWorkflow.wasteBasketPendingActions[$0]
         }
     }
 
@@ -6255,7 +7035,11 @@ final class BackstageViewModel: ObservableObject {
         }
         let removedIDs = Set(entry.wasteBasketMediaIDs)
         window.items.removeAll { removedIDs.contains($0.id) }
-        adjustCullingSummary(&window, for: entry.cullingItems, delta: -1)
+        BackstageGalleryWorkflowState.adjustSummary(
+            &window,
+            for: entry.cullingItems,
+            delta: -1
+        )
         fixtureCullingWindow = window
         let orderedIDs = visibleCullingAssets.map(\.id)
         var selection = OwnerSelectionModel(
@@ -6264,13 +7048,10 @@ final class BackstageViewModel: ObservableObject {
             anchorID: focusedID,
             focusedID: focusedID
         )
-        let replacementID = focusedID.flatMap {
-            selection.replaceItems(
-                orderedIDs,
-                selectingSuccessorAfterRemoving: $0,
-                direction: removalDirection
-            )
-        }
+        let replacementID = selection.replaceItemsEnsuringSelection(
+            orderedIDs,
+            direction: removalDirection
+        )
         cullingSelection = selection
         selectedPhotoIDs = selection.selectedIDs
         return replacementID
@@ -6291,16 +7072,20 @@ final class BackstageViewModel: ObservableObject {
         }
         items.append(contentsOf: newlyRestoredItems)
         items.sort { left, right in
-            let leftIndex = cullingStableWindowIndexes[left.id]
+            let leftIndex = galleryWorkflow.stableWindowIndexes[left.id]
                 ?? entry.cullingItemIndexes[left.id].map { entry.windowOffset + $0 }
                 ?? .max
-            let rightIndex = cullingStableWindowIndexes[right.id]
+            let rightIndex = galleryWorkflow.stableWindowIndexes[right.id]
                 ?? entry.cullingItemIndexes[right.id].map { entry.windowOffset + $0 }
                 ?? .max
             return leftIndex < rightIndex
         }
         window.items = items
-        adjustCullingSummary(&window, for: newlyRestoredItems, delta: 1)
+        BackstageGalleryWorkflowState.adjustSummary(
+            &window,
+            for: newlyRestoredItems,
+            delta: 1
+        )
         fixtureCullingWindow = window
         let orderedIDs = visibleCullingAssets.map(\.id)
         let selectedIDs = entry.selectedIDs.intersection(orderedIDs)
@@ -6319,26 +7104,6 @@ final class BackstageViewModel: ObservableObject {
         )
         selectedPhotoIDs = cullingSelection.selectedIDs
         return true
-    }
-
-    private func adjustCullingSummary(
-        _ window: inout FixtureCullingWindow,
-        for items: [FixtureAsset],
-        delta: Int
-    ) {
-        guard !items.isEmpty else { return }
-        window.summary.filtered = max(0, window.summary.filtered + (items.count * delta))
-        window.summary.universe = max(0, window.summary.universe + (items.count * delta))
-        for item in items {
-            switch item.placementState {
-            case .undecided:
-                window.summary.undecided = max(0, window.summary.undecided + delta)
-            case .picked:
-                window.summary.picked = max(0, window.summary.picked + delta)
-            case .hidden:
-                window.summary.hidden = max(0, window.summary.hidden + delta)
-            }
-        }
     }
 
     func prepareLifecycleQuickLookURL(for item: LifecycleItem) async -> URL? {
@@ -6369,7 +7134,12 @@ final class BackstageViewModel: ObservableObject {
                 preferredIdentifier: item.photoLibraryIdentifier,
                 maxPixelSize: 4_000
             )
-            await learnQuickLookEquipment(from: preview, for: item.mediaID)
+            await learnEquipment(
+                from: preview,
+                for: item.mediaID,
+                preferredIdentifier: item.photoLibraryIdentifier,
+                allowICloudDownloads: true
+            )
             await learnCurrentImageByteCount(
                 from: preview,
                 for: item.mediaID,
@@ -6426,7 +7196,11 @@ final class BackstageViewModel: ObservableObject {
                         preferredIdentifier: photoLibraryIdentifier(for: id),
                         maxPixelSize: 4_000
                     )
-                    await learnQuickLookEquipment(from: preview, for: id)
+                    await learnEquipment(
+                        from: preview,
+                        for: id,
+                        allowICloudDownloads: true
+                    )
                     if let image = NSImage(data: preview.jpegData) {
                         recoverCullingThumbnail(image, for: id)
                     }
@@ -6448,7 +7222,19 @@ final class BackstageViewModel: ObservableObject {
             cullingStatus = "Prepared \(urls.count) private Quick Look item\(urls.count == 1 ? "" : "s") from Photos."
             return urls
         } catch {
-            cullingStatus = userFacingMessage(for: error)
+            let previewMessage = userFacingMessage(for: error)
+            if case .assetNotFound = error as? PhotoLibraryError {
+                do {
+                    _ = try await reconcileVisiblePhotoSources()
+                    if hasCurrentCullingFixture, cullingPool == nil {
+                        await loadFixtureCullingWindow(preservingVisibleWindow: true)
+                    }
+                } catch {
+                    cullingStatus = "\(previewMessage) The Gallery index could not be refreshed: \(userFacingMessage(for: error))"
+                    return []
+                }
+            }
+            cullingStatus = previewMessage
             return []
         }
     }
@@ -6458,20 +7244,23 @@ final class BackstageViewModel: ObservableObject {
         _ decisions: [SidecarDecision],
         label: String
     ) async -> Bool {
+        guard !isApplyingCullingDecision, !isPhotosMaintenanceActive else { return false }
+        isApplyingCullingDecision = true
+        defer { isApplyingCullingDecision = false }
         guard await preparePhotosMutation() else {
             cullingStatus = photosMutationReadinessMessage()
             return false
         }
         if cullingPool == nil {
-            invalidateCullingWindowLoads()
+            // Decisions do not replace the viewport or the image source. Surviving
+            // SwiftUI cards keep their identity and will not emit another onAppear.
+            invalidateCullingWindowLoads(preservingThumbnails: true)
         }
         let selectedBefore = cullingSelection.selectedIDs
-        isApplyingCullingDecision = true
         cullingCancellationRequested = false
         cullingDecisionProgress = 0
         cullingDecisionTotal = decisions.count
         cullingStatus = "Applying \(label.lowercased()) to \(decisions.count.formatted()) items…"
-        defer { isApplyingCullingDecision = false }
         do {
             var changes: [SidecarDecisionChange] = []
             for start in stride(from: 0, to: decisions.count, by: 200) {
@@ -6563,7 +7352,9 @@ final class BackstageViewModel: ObservableObject {
             return false
         }
         if cullingPool == nil {
-            invalidateCullingWindowLoads()
+            // Decisions do not replace the viewport or the image source. Surviving
+            // SwiftUI cards keep their identity and will not emit another onAppear.
+            invalidateCullingWindowLoads(preservingThumbnails: true)
         }
         let selectedBefore = cullingSelection.selectedIDs
         let anchorBefore = cullingSelection.anchorID
@@ -6575,15 +7366,10 @@ final class BackstageViewModel: ObservableObject {
             cullingStates[id] = decision
         }
         let visibleIDs = visibleCullingAssets.map(\.id)
-        if let focusedBefore {
-            _ = cullingSelection.replaceItems(
-                visibleIDs,
-                selectingSuccessorAfterRemoving: focusedBefore,
-                direction: removalDirection
-            )
-        } else {
-            cullingSelection.replaceItems(visibleIDs)
-        }
+        _ = cullingSelection.replaceItemsEnsuringSelection(
+            visibleIDs,
+            direction: removalDirection
+        )
         selectedPhotoIDs = cullingSelection.selectedIDs
         if focusedCullingAssetID == nil {
             photoPreview = nil
@@ -6671,7 +7457,8 @@ final class BackstageViewModel: ObservableObject {
             adjustFixturePlacementSummary(
                 &window.summary,
                 from: before,
-                to: after
+                to: after,
+                isUploaded: window.items[index].deliveryState == "live"
             )
             window.items[index].placementState = after
         }
@@ -6681,7 +7468,8 @@ final class BackstageViewModel: ObservableObject {
     private func adjustFixturePlacementSummary(
         _ summary: inout FixtureCullingSummary,
         from before: FixturePlacementState,
-        to after: FixturePlacementState
+        to after: FixturePlacementState,
+        isUploaded: Bool
     ) {
         func adjust(_ state: FixturePlacementState, by delta: Int) {
             switch state {
@@ -6703,8 +7491,9 @@ final class BackstageViewModel: ObservableObject {
             case .hidden: cullingViews.contains(.hidden)
             }
         }
-        let beforeIncluded = isIncluded(before)
-        let afterIncluded = isIncluded(after)
+        let uploadedIncluded = isUploaded && cullingViews.contains(.uploaded)
+        let beforeIncluded = uploadedIncluded || isIncluded(before)
+        let afterIncluded = uploadedIncluded || isIncluded(after)
         if beforeIncluded != afterIncluded {
             summary.filtered = max(0, summary.filtered + (afterIncluded ? 1 : -1))
         }
@@ -6738,11 +7527,15 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func updatePhotoMetadata() async {
+        guard !isMetadataReviewOperationInProgress else { return }
         let id = metadataAssetID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, !metadataTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             metadataReviewStatus = "Choose one asset and enter a non-empty title."
             return
         }
+        isRunningMetadataReview = true
+        metadataReviewStatus = "Saving title, caption, and keywords…"
+        defer { isRunningMetadataReview = false }
         do {
             let change = try await metadataReviewService.updateDetailed(
                 assetID: id,
@@ -6763,6 +7556,10 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func saveMetadataBlacklist() async {
+        guard !isMetadataReviewOperationInProgress else { return }
+        isRunningMetadataReview = true
+        metadataReviewStatus = "Replacing the keyword blacklist…"
+        defer { isRunningMetadataReview = false }
         do {
             let terms = metadataBlacklist.components(separatedBy: ",")
             let change = try await metadataReviewService.replaceBlacklistDetailed(terms)
@@ -6780,10 +7577,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func undoLastMetadataChange() async {
+        guard !isMetadataReviewOperationInProgress else { return }
         guard let entry = metadataHistory.last else {
             metadataReviewStatus = "Nothing to undo in this Backstage session."
             return
         }
+        isRunningMetadataReview = true
+        metadataReviewStatus = "Undoing \(entry.label)…"
+        defer { isRunningMetadataReview = false }
         do {
             switch entry.kind {
             case .edit(let change):
@@ -6810,6 +7611,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadMetadataModelLadderIfNeeded() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
         guard !hasLoadedMetadataModelLadder, !isLoadingMetadataModelLadder else { return }
         isLoadingMetadataModelLadder = true
         defer { isLoadingMetadataModelLadder = false }
@@ -6826,6 +7628,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func saveMetadataModelLadder() async {
+        guard !isSavingMetadataModelLadder else { return }
         if let validation = metadataModelLadderValidation {
             metadataModelLadderStatus = validation
             return
@@ -6871,6 +7674,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadLifecycle(successStatus: String? = nil) async {
+        guard !isRunningLifecycle, !isPhotosMaintenanceActive else { return }
         isRunningLifecycle = true
         lifecycleStatus = "Loading the private lifecycle ledger…"
         defer { isRunningLifecycle = false }
@@ -6878,8 +7682,10 @@ final class BackstageViewModel: ObservableObject {
             let ledger = try await lifecycleService.ledger()
             lifecycleItems = ledger.items
             selectedLifecycleIDs.formIntersection(Set(ledger.items.map(\.id)))
-            lifecycleRecoverableCount = ledger.hiddenCount
-            lifecycleTombstoneCount = ledger.discardedCount
+            lifecycleUploadWorkflow.setLifecycleCounts(
+                recoverable: ledger.hiddenCount,
+                tombstones: ledger.discardedCount
+            )
             refreshLifecycleCountSummary()
             lifecycleStatus = successStatus
                 ?? "\(ledger.hiddenCount) recoverable and \(ledger.discardedCount) active global tombstone item\(ledger.items.count == 1 ? "" : "s")."
@@ -6889,7 +7695,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func restoreLifecycleSelection() async {
-        guard !isRunningLifecycle, !lifecycleRestoreQueueing else {
+        guard !isPhotosMaintenanceActive, !isRunningLifecycle, !lifecycleRestoreQueueing else {
             lifecycleStatus = lifecycleRestoreQueueing
                 ? "This Put Back action is already being queued; the Waste Basket remains available."
                 : "Finish the current Waste Basket refresh first."
@@ -6915,7 +7721,7 @@ final class BackstageViewModel: ObservableObject {
             let removedIDs = Set(ids)
             lifecycleItems.removeAll { removedIDs.contains($0.id) }
             selectedLifecycleIDs.subtract(removedIDs)
-            lifecycleRecoverableCount = max(0, lifecycleRecoverableCount - ids.count)
+            lifecycleUploadWorkflow.adjustRecoverableCount(by: -ids.count)
             refreshLifecycleCountSummary()
             lifecycleStatus = "Queued Put Back for \(ids.count.formatted()) item\(ids.count == 1 ? "" : "s") as action \(action.id). The selected row\(ids.count == 1 ? " is" : "s are") removed locally; durable reconciliation continues in the background."
             Task { @MainActor [weak self] in
@@ -6939,7 +7745,8 @@ final class BackstageViewModel: ObservableObject {
                        ownerError == .timedOut {
                         self.lifecycleStatus = self.pendingLifecycleActionStatus(
                             "Put Back",
-                            action: self.lifecycleRestorePendingActions[action.id] ?? action,
+                            action: self.lifecycleUploadWorkflow.restorePendingActions[action.id]
+                                ?? action,
                             availability: "The remaining Waste Basket rows and Quick Look remain available; check Activity for the full receipt."
                         )
                     } else {
@@ -6951,7 +7758,9 @@ final class BackstageViewModel: ObservableObject {
                             self.lifecycleItems.insert(item, at: min(index, self.lifecycleItems.count))
                         }
                         self.selectedLifecycleIDs.formUnion(priorSelection)
-                        self.lifecycleRecoverableCount += selectedItems.count
+                        self.lifecycleUploadWorkflow.adjustRecoverableCount(
+                            by: selectedItems.count
+                        )
                         self.refreshLifecycleCountSummary()
                         self.lifecycleStatus = "Put Back failed; the selected Waste Basket row\(ids.count == 1 ? " was" : "s were") restored locally. \(self.userFacingMessage(for: error))"
                     }
@@ -6965,46 +7774,54 @@ final class BackstageViewModel: ObservableObject {
 
     private func beginLifecycleRestoreAction(_ action: OwnerAction) {
         lifecycleRestorePendingActionIDs.insert(action.id)
-        lifecycleRestorePendingActions[action.id] = action
-        lifecycleRestorePendingActionOrder.removeAll { $0 == action.id }
-        lifecycleRestorePendingActionOrder.append(action.id)
+        lifecycleUploadWorkflow.beginRestoreAction(action)
         refreshLatestLifecycleRestoreAction()
     }
 
     private func updateLifecycleRestoreAction(_ action: OwnerAction) {
         guard lifecycleRestorePendingActionIDs.contains(action.id) else { return }
-        lifecycleRestorePendingActions[action.id] = action
+        lifecycleUploadWorkflow.updateRestoreAction(action)
         refreshLatestLifecycleRestoreAction()
     }
 
     private func finishLifecycleRestoreAction(_ actionID: String) {
         lifecycleRestorePendingActionIDs.remove(actionID)
-        lifecycleRestorePendingActions.removeValue(forKey: actionID)
-        lifecycleRestorePendingActionOrder.removeAll { $0 == actionID }
+        lifecycleUploadWorkflow.finishRestoreAction(actionID)
         refreshLatestLifecycleRestoreAction()
     }
 
     private func refreshLatestLifecycleRestoreAction() {
-        lifecycleRestorePendingActionID = lifecycleRestorePendingActionOrder.last
+        lifecycleRestorePendingActionID = lifecycleUploadWorkflow.latestRestoreActionID
     }
 
     private func refreshLifecycleCountSummary() {
-        lifecycleCountSummary = "\(lifecycleRecoverableCount.formatted()) recoverable • \(lifecycleTombstoneCount.formatted()) active global tombstone\(lifecycleTombstoneCount == 1 ? "" : "s")"
+        lifecycleCountSummary = lifecycleUploadWorkflow.lifecycleCountSummary
     }
 
     func emptyWasteBasket() async {
-        guard !isRunningLifecycle, !lifecycleQueueing, lifecyclePendingActionID == nil else {
+        guard !isPhotosMaintenanceActive, !isRunningLifecycle, !lifecycleQueueing, lifecyclePendingActionID == nil else {
             lifecycleStatus = lifecycleQueueing || lifecyclePendingActionID != nil
                 ? "A Waste Basket action is already queued; browsing and Quick Look remain available while it completes."
                 : "Finish the current Waste Basket action first."
             return
         }
+        let ids = lifecycleItems
+            .filter { $0.state == "hidden" }
+            .map(\.id)
+            .sorted()
+        guard !ids.isEmpty else {
+            lifecycleStatus = "Waste Basket is already empty."
+            return
+        }
         lifecycleQueueing = true
-        lifecycleStatus = "Submitting Empty Waste Basket… Browsing and Quick Look remain available."
-        lifecycleMonitorTask = Task { @MainActor [weak self] in
+        lifecycleStatus = "Submitting Empty Waste Basket for \(ids.count.formatted()) item\(ids.count == 1 ? "" : "s")… Browsing and Quick Look remain available."
+        lifecycleUploadWorkflow.monitorTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let action = try await self.lifecycleService.enqueueEmptyWasteBasket(confirmed: true)
+                let action = try await self.lifecycleService.enqueueEmptyWasteBasket(
+                    mediaIDs: ids,
+                    confirmed: true
+                )
                 self.lifecycleQueueing = false
                 self.lifecyclePendingActionID = action.id
                 self.lifecyclePendingAction = action
@@ -7028,12 +7845,12 @@ final class BackstageViewModel: ObservableObject {
                     self.lifecyclePendingAction = nil
                     let lifecycle = completed.result?["lifecycle"]?.objectValue
                     let retainedLocalOnlyCount = lifecycle?["retainedLocalOnlyAssetIds"]?.arrayValue?.count ?? 0
+                    let emptiedCount = completed.result?["result"]?.objectValue?["assetIds"]?.arrayValue?.count ?? 0
                     let completionStatus: String
                     if retainedLocalOnlyCount > 0 {
-                        let emptiedCount = completed.result?["result"]?.objectValue?["assetIds"]?.arrayValue?.count ?? 0
                         completionStatus = "Empty Waste Basket activated the audited global tombstone state for \(emptiedCount.formatted()) deployed item\(emptiedCount == 1 ? "" : "s") through action \(action.id). \(retainedLocalOnlyCount.formatted()) local-only item\(retainedLocalOnlyCount == 1 ? " remains" : "s remain") recoverable because no cloud media exists. Source and R2 media were retained."
                     } else {
-                        completionStatus = "Empty Waste Basket activated the audited global tombstone state through action \(action.id). Source and R2 media were retained."
+                        completionStatus = "Empty Waste Basket activated the audited global tombstone state for \(emptiedCount.formatted()) item\(emptiedCount == 1 ? "" : "s") through action \(action.id). Source and R2 media were retained."
                     }
                     await self.loadLifecycle(successStatus: completionStatus)
                 } catch {
@@ -7057,7 +7874,7 @@ final class BackstageViewModel: ObservableObject {
                 self.lifecyclePendingAction = nil
                 self.lifecycleStatus = "Empty Waste Basket was not queued. No items changed. \(self.userFacingMessage(for: error))"
             }
-            self.lifecycleMonitorTask = nil
+            self.lifecycleUploadWorkflow.monitorTask = nil
         }
     }
 
@@ -7069,7 +7886,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func emptyWasteBasketSelection() async {
-        guard !isRunningLifecycle, !lifecycleQueueing, lifecyclePendingActionID == nil else {
+        guard !isPhotosMaintenanceActive, !isRunningLifecycle, !lifecycleQueueing, lifecyclePendingActionID == nil else {
             lifecycleStatus = lifecycleQueueing || lifecyclePendingActionID != nil
                 ? "A Waste Basket action is already queued; browsing and Quick Look remain available while it completes."
                 : "Finish the current Waste Basket action first."
@@ -7082,7 +7899,7 @@ final class BackstageViewModel: ObservableObject {
         }
         lifecycleQueueing = true
         lifecycleStatus = "Submitting Delete Selected for \(ids.count.formatted()) item\(ids.count == 1 ? "" : "s")… Browsing and Quick Look remain available."
-        lifecycleMonitorTask = Task { @MainActor [weak self] in
+        lifecycleUploadWorkflow.monitorTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let action = try await self.lifecycleService.enqueueEmptyWasteBasket(
@@ -7133,28 +7950,35 @@ final class BackstageViewModel: ObservableObject {
                 self.lifecyclePendingAction = nil
                 self.lifecycleStatus = "Delete Selected was not queued. No items changed. \(self.userFacingMessage(for: error))"
             }
-            self.lifecycleMonitorTask = nil
+            self.lifecycleUploadWorkflow.monitorTask = nil
         }
     }
 
     func loadDeliveryPlan() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             deliveryStatus = "Choose a fixture first."
             return
         }
         isRunningDelivery = true
+        deliveryStatus = "Loading the fixture delivery receipt audit…"
         defer { isRunningDelivery = false }
         do {
-            let plan = try await deliveryService.plan(fixtureID: selectedFixtureID)
-            deliveryPlan = plan
-            selectedDeliveryIDs.formIntersection(Set(plan.items.map(\.id)))
-            deliveryStatus = "\(plan.completeCount) of \(plan.items.count) complete; \(plan.retryableIDs.count) approved items remain."
+            try await refreshDeliveryPlanWithinActiveOperation()
         } catch {
             deliveryStatus = userFacingMessage(for: error)
         }
     }
 
+    private func refreshDeliveryPlanWithinActiveOperation() async throws {
+        let plan = try await deliveryService.plan(fixtureID: selectedFixtureID)
+        deliveryPlan = plan
+        selectedDeliveryIDs.formIntersection(Set(plan.items.map(\.id)))
+        deliveryStatus = "\(plan.completeCount) of \(plan.items.count) complete; \(plan.retryableIDs.count) approved items remain."
+    }
+
     func loadNativeUploadPlan(order requestedOrder: NativeUploadPlanOrder? = nil) async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             nativeUploadPlan = nil
             nativeUploadStatus = "Choose a fixture to load its approved publication queue."
@@ -7180,19 +8004,78 @@ final class BackstageViewModel: ObservableObject {
             } else {
                 nativeUploadStatus = "\(plan.needsUploadCount) need upload • \(plan.approvedOnlyCount) approved • \(plan.fullResolutionUploadedCount) full-resolution uploaded • \(plan.publishingCount) publishing • \(plan.liveOnWebsiteCount) live • \(plan.needsReviewCount) not yet approved. Showing \(plan.items.count) \(plan.order.label)."
             }
+            do {
+                let recovery = try await deliveryService.recoverNativeUploadRuns()
+                if let failedRun = recovery.latestFailedRun {
+                    nativeUploadRun = failedRun
+                    nativeUploadStatus = "Recovered failed publication run \(failedRun.runID). \(failedRun.remaining) item\(failedRun.remaining == 1 ? " remains" : "s remain"); Retry same run preserves completed receipts."
+                } else if recovery.needsReviewCount > 0 {
+                    nativeUploadStatus += " \(recovery.needsReviewCount) older nonterminal run\(recovery.needsReviewCount == 1 ? " needs" : "s need") explicit review because no terminal worker receipt exists."
+                }
+            } catch {
+                nativeUploadStatus += " Upload recovery check failed: \(userFacingMessage(for: error))"
+            }
         } catch {
             nativeUploadStatus = userFacingMessage(for: error)
+        }
+    }
+
+    func deployPublicCatalog() async {
+        guard canStartPublicCatalogDeployment else {
+            nativeUploadStatus = isAIPassActive
+                ? "Finish the AI proposal pass before deploying the website catalog."
+                : isUpdateOperationInProgress
+                ? "Finish the Backstage update before deploying the website catalog."
+                : "No prepared website catalog is waiting to deploy."
+            return
+        }
+        let order = nativeUploadPlan?.order ?? .oldest
+        isRunningDelivery = true
+        isDeployingPublicCatalog = true
+        nativeUploadStatus = "Deploying the exact approved catalog, then waiting for website checksum verification…"
+        defer {
+            isDeployingPublicCatalog = false
+            isRunningDelivery = false
+        }
+        do {
+            let report = try await deliveryService.deployPublicCatalog()
+            publicCatalogDeployment = report
+            let plan = try await deliveryService.nativeUploadPlan(
+                fixtureID: selectedFixtureID,
+                limit: 200,
+                order: order
+            )
+            nativeUploadPlan = plan
+            await hydrateCurrentImageByteCounts(for: plan.items.map(\.id))
+            selectedDeliveryIDs.formIntersection(Set(plan.items.map(\.id)))
+            if report.isVerified {
+                nativeUploadStatus = "Website catalog revision \(report.projectionRevision) is deployed with \(report.mediaCount.formatted()) items. Verify public access separately before calling photos Live."
+            } else {
+                nativeUploadStatus = report.errorText.isEmpty
+                    ? "The catalog push completed, but the website checksum was not verified. Retry deploy and verify."
+                    : "Website catalog verification failed: \(report.errorText)"
+            }
+        } catch {
+            nativeUploadStatus = "Website catalog deployment failed safely: \(userFacingMessage(for: error))"
         }
     }
 
     func loadNativeUploadThumbnail(for item: NativeUploadPlanItem) async {
         guard nativeUploadThumbnails[item.id] == nil else { return }
         do {
-            let preview = try await photoLibrary.preview(
-                localIdentifier: item.photoLibraryIdentifier,
+            nativeUploadRenditionLabels[item.id] = try externalEditJobStore?.currentReturnedSource(assetID: item.id, fixtureID: selectedFixtureID)?.renditionLabel
+            let preview = try await previewForAsset(
+                forAssetID: item.id,
+                preferredIdentifier: item.photoLibraryIdentifier,
                 maxPixelSize: 100
             )
             guard let image = NSImage(data: preview.jpegData) else { return }
+            await learnEquipment(
+                from: preview,
+                for: item.id,
+                preferredIdentifier: item.photoLibraryIdentifier,
+                allowICloudDownloads: false
+            )
             if nativeUploadThumbnails.count >= 300,
                let oldest = nativeUploadThumbnails.keys.first {
                 nativeUploadThumbnails.removeValue(forKey: oldest)
@@ -7253,7 +8136,12 @@ final class BackstageViewModel: ObservableObject {
                 preferredIdentifier: localIdentifier,
                 maxPixelSize: 4_000
             )
-            await learnQuickLookEquipment(from: preview, for: assetID)
+            await learnEquipment(
+                from: preview,
+                for: assetID,
+                preferredIdentifier: localIdentifier,
+                allowICloudDownloads: true
+            )
             await learnCurrentImageByteCount(
                 from: preview,
                 for: assetID,
@@ -7279,7 +8167,7 @@ final class BackstageViewModel: ObservableObject {
         lens: String = "",
         focalLength: String = ""
     ) -> BackstageQuickLookEquipment {
-        let learned = quickLookEquipmentByAssetID[assetID]
+        let learned = galleryWorkflow.quickLookEquipmentByAssetID[assetID]
         return BackstageQuickLookEquipment(
             cameraBody: preferredQuickLookEquipmentValue(cameraBody, learned?.cameraBody),
             lens: preferredQuickLookEquipmentValue(lens, learned?.lens),
@@ -7287,14 +8175,53 @@ final class BackstageViewModel: ObservableObject {
         )
     }
 
-    private func learnQuickLookEquipment(from preview: PhotoPreview, for assetID: String) async {
-        let equipment = BackstageQuickLookEquipment(
+    private func learnEquipment(
+        from preview: PhotoPreview,
+        for assetID: String,
+        preferredIdentifier: String? = nil,
+        allowICloudDownloads: Bool
+    ) async {
+        let previewEquipment = BackstageQuickLookEquipment(
             cameraBody: preview.cameraBody,
             lens: preview.lens,
             focalLength: preview.focalLength
         )
+        if previewEquipment.displayValue != nil {
+            await persistEquipment(previewEquipment, for: assetID)
+            return
+        }
+        guard galleryWorkflow.quickLookEquipmentByAssetID[assetID]?.displayValue == nil else { return }
+
+        for identifier in photoLibraryIdentifierCandidates(
+            for: assetID,
+            preferredIdentifier: preferredIdentifier
+        ) {
+            guard !Task.isCancelled else { return }
+            do {
+                let current = try await photoLibrary.equipmentMetadata(
+                    localIdentifier: identifier,
+                    allowICloudDownloads: allowICloudDownloads
+                )
+                let equipment = BackstageQuickLookEquipment(
+                    cameraBody: current.cameraBody,
+                    lens: current.lens,
+                    focalLength: current.focalLength
+                )
+                guard equipment.displayValue != nil else { continue }
+                await persistEquipment(equipment, for: assetID)
+                return
+            } catch {
+                guard !(error is CancellationError), !Task.isCancelled else { return }
+            }
+        }
+    }
+
+    private func persistEquipment(
+        _ equipment: BackstageQuickLookEquipment,
+        for assetID: String
+    ) async {
         guard equipment.displayValue != nil else { return }
-        quickLookEquipmentByAssetID[assetID] = equipment
+        galleryWorkflow.quickLookEquipmentByAssetID[assetID] = equipment
         guard let currentEquipmentCache else { return }
         let current = OwnerCurrentEquipment(
             cameraBody: equipment.cameraBody,
@@ -7316,7 +8243,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func returnSelectedUploadsToReview() async {
-        guard !isRunningDelivery else { return }
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         let ids = Array(selectedDeliveryIDs).sorted()
         guard !selectedFixtureID.isEmpty, let anchor = ids.first else {
             nativeUploadStatus = "Select one or more approved items first."
@@ -7353,6 +8280,8 @@ final class BackstageViewModel: ObservableObject {
                     deploymentPendingCount: current.deploymentPendingCount,
                     deploymentFailedCount: current.deploymentFailedCount,
                     liveOnWebsiteCount: current.liveOnWebsiteCount,
+                    publicAccessExpiresAt: current.publicAccessExpiresAt,
+                    catalogDeployedCount: current.catalogDeployedCount,
                     order: current.order,
                     offset: current.offset,
                     limit: current.limit,
@@ -7367,7 +8296,7 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func hideSelectedUploads() async {
-        guard !isRunningDelivery else { return }
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         let ids = Array(selectedDeliveryIDs).sorted()
         guard !selectedFixtureID.isEmpty, let anchor = ids.first else {
             nativeUploadStatus = "Select one or more approved items first."
@@ -7404,6 +8333,8 @@ final class BackstageViewModel: ObservableObject {
                     deploymentPendingCount: current.deploymentPendingCount,
                     deploymentFailedCount: current.deploymentFailedCount,
                     liveOnWebsiteCount: current.liveOnWebsiteCount,
+                    publicAccessExpiresAt: current.publicAccessExpiresAt,
+                    catalogDeployedCount: current.catalogDeployedCount,
                     order: current.order,
                     offset: current.offset,
                     limit: current.limit,
@@ -7418,11 +8349,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadUploadHealth() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             uploadRecoveryStatus = "Choose a fixture first."
             return
         }
         isRunningDelivery = true
+        uploadRecoveryStatus = "Checking upload queue health…"
         defer { isRunningDelivery = false }
         do {
             uploadHealth = try await deliveryService.uploadHealth(fixtureID: selectedFixtureID)
@@ -7443,11 +8376,15 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func runUploadAdoption(commit: Bool) async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty, !uploadRunID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             uploadRecoveryStatus = "Choose a fixture and enter an Upload Bridge run ID."
             return
         }
         isRunningDelivery = true
+        uploadRecoveryStatus = commit
+            ? "Adopting the verified legacy upload run…"
+            : "Previewing the legacy upload run…"
         defer { isRunningDelivery = false }
         do {
             let plan = try await (commit
@@ -7465,7 +8402,7 @@ final class BackstageViewModel: ObservableObject {
             uploadRecoveryStatus = commit
                 ? "Adopted \(plan.eligibleIDs.count) exact verified item\(plan.eligibleIDs.count == 1 ? "" : "s"); Apple Photos give-back remains visible in the delivery plan."
                 : "\(plan.eligibleIDs.count) eligible; \(plan.blocked.count) blocked. No state changed."
-            if commit { await loadDeliveryPlan() }
+            if commit { try await refreshDeliveryPlanWithinActiveOperation() }
         } catch {
             uploadRecoveryStatus = userFacingMessage(for: error)
         }
@@ -7485,13 +8422,134 @@ final class BackstageViewModel: ObservableObject {
             nativeUploadStatus = "No approved assets in this fixture currently need upload."
             return
         }
-        await startNativePublication(assetIDs: ids)
+        await startNativePublication(assetIDs: ids, continueThroughEligibleQueue: true)
+    }
+
+    func recoverCatalogPreparing() async {
+        guard canStartCloudWorkflow else {
+            nativeUploadStatus = isAIPassActive
+                ? "Finish the AI proposal pass before recovering catalog entries."
+                : isUpdateOperationInProgress
+                ? "Finish the Backstage update before recovering catalog entries."
+                : "Finish the current cloud workflow before recovering catalog entries."
+            return
+        }
+        guard !selectedFixtureID.isEmpty else {
+            nativeUploadStatus = "Choose a fixture before recovering catalog entries."
+            return
+        }
+        isRunningDelivery = true
+        isRunningNativePublication = true
+        isRunningCatalogRecovery = true
+        isCancellingNativePublication = false
+        lifecycleUploadWorkflow.beginPublication()
+        nativeUploadRun = nil
+        nativeUploadStatus = "Checking exact checksum-verified R2 receipts for catalog-only recovery…"
+        defer {
+            isRunningCatalogRecovery = false
+            isRunningNativePublication = false
+            isCancellingNativePublication = false
+            lifecycleUploadWorkflow.finishPublication()
+            nativePublicationBatchNumber = 0
+            nativePublicationBatchCount = 0
+            isRunningDelivery = false
+        }
+
+        var recovered = 0
+        var failed = 0
+        var blocked = 0
+        var batchOrdinal = 0
+        do {
+            var recovery = try await deliveryService.nativeCatalogRecoveryPlan(
+                fixtureID: selectedFixtureID
+            )
+            nativeCatalogRecoveryPlan = recovery
+            blocked = recovery.blockedCount
+            nativePublicationBatchCount = NativeUploadQueueContinuation.batchCount(
+                for: recovery.recoverableCount
+            )
+            nativeUploadStatus = "Recovering \(recovery.recoverableCount.formatted()) catalog entr\(recovery.recoverableCount == 1 ? "y" : "ies") from existing verified R2 receipts; no media upload will run."
+
+            while recovery.recoverableCount > 0,
+                  !lifecycleUploadWorkflow.publicationCancellationRequested {
+                batchOrdinal += 1
+                nativePublicationBatchNumber = batchOrdinal
+                var run = try await deliveryService.startNativeCatalogRecovery(
+                    fixtureID: selectedFixtureID,
+                    limit: recovery.batchLimit,
+                    concurrency: 4
+                )
+                nativeUploadRun = run
+                guard run.requested > 0 else { break }
+                nativeUploadStatus = "Catalog recovery • batch \(batchOrdinal) of \(max(batchOrdinal, nativePublicationBatchCount)) • \(recovered) recovered • \(failed) isolated failures • no R2 upload."
+                while !run.isFinished {
+                    if lifecycleUploadWorkflow.publicationCancellationRequested,
+                       !run.cancelRequested {
+                        run = try await deliveryService.cancelNativeUpload(runID: run.runID)
+                        nativeUploadRun = run
+                    }
+                    if run.isFinished { break }
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    run = try await deliveryService.nativeUploadStatus(runID: run.runID)
+                    nativeUploadRun = run
+                    nativeUploadStatus = "Catalog recovery • batch \(batchOrdinal) of \(max(batchOrdinal, nativePublicationBatchCount)) • \(recovered + run.processed - run.failed) recovered • \(failed + run.failed) isolated failures • \(run.remaining) remain in this batch • no R2 upload."
+                }
+                recovered += max(0, run.processed - run.failed)
+                failed += run.failed
+                if run.status == "cancelled" { break }
+
+                let previousRecoverable = recovery.recoverableCount
+                recovery = try await deliveryService.nativeCatalogRecoveryPlan(
+                    fixtureID: selectedFixtureID
+                )
+                nativeCatalogRecoveryPlan = recovery
+                blocked = recovery.blockedCount
+                if recovery.recoverableCount >= previousRecoverable,
+                   run.processed == 0 {
+                    throw FixtureDeliveryError.missingResult(
+                        "catalog recovery made no durable progress"
+                    )
+                }
+                nativePublicationBatchCount = max(
+                    nativePublicationBatchCount,
+                    batchOrdinal + NativeUploadQueueContinuation.batchCount(
+                        for: recovery.recoverableCount
+                    )
+                )
+            }
+
+            try await refreshNativeUploadPlanAfterContinuousRun(
+                order: nativeUploadPlan?.order ?? .oldest
+            )
+            if lifecycleUploadWorkflow.publicationCancellationRequested {
+                nativeUploadStatus = "Stopped catalog recovery safely after \(recovered.formatted()) entries. Existing R2 receipts and completed catalog rows remain intact."
+            } else {
+                nativeUploadStatus = "Recovered \(recovered.formatted()) catalog entr\(recovered == 1 ? "y" : "ies") without uploading media."
+                    + (failed > 0
+                        ? " \(failed.formatted()) independently failed and remain retryable."
+                        : "")
+                    + (blocked > 0
+                        ? " \(blocked.formatted()) lack an exact current verified receipt set and remain explicitly blocked."
+                        : "")
+                    + " Deploy & verify website is the next separate step."
+            }
+        } catch {
+            try? await refreshNativeUploadPlanAfterContinuousRun(
+                order: nativeUploadPlan?.order ?? .oldest
+            )
+            nativeUploadStatus = "Catalog recovery preserved \(recovered.formatted()) completed entr\(recovered == 1 ? "y" : "ies"). "
+                + userFacingMessage(for: error)
+        }
     }
 
     func syncPhotosIncrementally(limit: Int = 25) async {
-        guard !isSyncingPhotos else { return }
+        guard !isSyncingPhotos, !isBackfillingEquipment, photosMaintenanceConflict == nil else {
+            photosSyncStatus = "Finish the current Photos or Owner workflow before synchronizing."
+            return
+        }
         guard authentication.phase == .authenticated else { return }
         isSyncingPhotos = true
+        photosSyncStatus = "Starting a bounded Apple Photos synchronization pass…"
         defer { isSyncingPhotos = false }
         do {
             let report = try await deliveryService.syncPhotos(limit: limit)
@@ -7518,7 +8576,7 @@ final class BackstageViewModel: ObservableObject {
         retryUnavailableAndFailed: Bool = false
     ) async {
         guard !isBackfillingEquipment else { return }
-        if let conflict = equipmentBackfillConflict {
+        if let conflict = photosMaintenanceConflict {
             equipmentBackfillStatus = "Finish or stop \(conflict) before starting the camera equipment backfill."
             return
         }
@@ -7585,10 +8643,23 @@ final class BackstageViewModel: ObservableObject {
         }
     }
 
-    private var equipmentBackfillConflict: String? {
+    var isPhotosMaintenanceActive: Bool { isSyncingPhotos || isBackfillingEquipment }
+
+    var canStartPhotosMaintenance: Bool {
+        !isPhotosMaintenanceActive && photosMaintenanceConflict == nil
+    }
+
+    private var photosMaintenanceConflict: String? {
+        if isBackfillingEquipment { return "camera equipment backfill" }
+        if isUpdateOperationInProgress { return "the Backstage update" }
+        if isAIPassActive { return "AI proposals" }
+        if isExternalEditOperationInProgress { return "the external edit" }
+        if isAuthorizingPhotos || isLoadingPhotos || isReconcilingPhotosIndex { return "Photos indexing" }
+        if isRunningLifecycle { return "Waste Basket work" }
+        if hasPendingReviewMetadataAutosave { return "the pending Review metadata save" }
         if isSyncingPhotos { return "Apple Photos sync" }
         if isRunningNativePublication || isRunningDelivery { return "publication or delivery work" }
-        if isRunningMetadata { return "metadata work" }
+        if isRunningMetadata || isRunningMetadataReview { return "metadata work" }
         if isRunningFixture || isApplyingCullingDecision || isRunningReview {
             return "fixture or review work"
         }
@@ -7620,10 +8691,11 @@ final class BackstageViewModel: ObservableObject {
         // Leave fixture-window reads alone. They own loading flags and may
         // still be between a debounce and the audited query; canceling them
         // here could strand that flag and prevent the drain from completing.
-        reviewAIStatusRefreshTask?.cancel()
+        reviewWorkflow.aiStatusRefreshTask?.cancel()
+        cancelReviewEnrichment()
         equipmentBackfillTask?.cancel()
         cancelCullingThumbnailWork()
-        reviewThumbnailTasks.values.forEach { $0.cancel() }
+        reviewWorkflow.thumbnailTasks.values.forEach { $0.cancel() }
 
         // A delayed Review text edit is durable work even though its network
         // action has not started yet. Flush it synchronously before draining
@@ -7632,30 +8704,46 @@ final class BackstageViewModel: ObservableObject {
         await saveReviewMetadataIfNeeded()
     }
 
-    private func startNativePublication(assetIDs: [String]) async {
-        guard !isRunningDelivery else { return }
+    private func startNativePublication(
+        assetIDs: [String],
+        continueThroughEligibleQueue: Bool = false
+    ) async {
+        guard canStartCloudWorkflow else {
+            nativeUploadStatus = isAIPassActive
+                ? "Finish the AI proposal pass before starting an upload."
+                : isUpdateOperationInProgress
+                ? "Finish the Backstage update before starting an upload."
+                : "Finish the current cloud workflow before starting another upload."
+            return
+        }
         var seen = Set<String>()
         let ids = assetIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
         guard !ids.isEmpty else {
             nativeUploadStatus = "No approved assets currently need upload."
             return
         }
-        let batches = stride(from: 0, to: ids.count, by: 50).map {
-            Array(ids[$0..<min($0 + 50, ids.count)])
-        }
+        let queueOrder = nativeUploadPlan?.order ?? .oldest
+        let initialEligibleCount = continueThroughEligibleQueue
+            ? max(ids.count, nativeUploadPlan?.needsUploadCount ?? ids.count)
+            : ids.count
         isRunningDelivery = true
         isRunningNativePublication = true
         isCancellingNativePublication = false
-        nativePublicationCancellationRequested = false
+        lifecycleUploadWorkflow.beginPublication()
+        nativeUploadStatus = continueThroughEligibleQueue
+            ? "Starting continuous upload for \(initialEligibleCount.formatted()) eligible asset\(initialEligibleCount == 1 ? "" : "s")…"
+            : "Starting upload for \(ids.count.formatted()) approved asset\(ids.count == 1 ? "" : "s")…"
         nativeUploadRun = nil
         nativePublicationBatchNumber = 0
-        nativePublicationBatchCount = batches.count
+        nativePublicationBatchCount = NativeUploadQueueContinuation.batchCount(
+            for: initialEligibleCount
+        )
         defer {
             isRunningNativePublication = false
             nativePublicationBatchNumber = 0
             nativePublicationBatchCount = 0
             isCancellingNativePublication = false
-            nativePublicationCancellationRequested = false
+            lifecycleUploadWorkflow.finishPublication()
             isRunningDelivery = false
         }
         var totalRequested = 0
@@ -7664,55 +8752,81 @@ final class BackstageViewModel: ObservableObject {
         var totalFailed = 0
         var totalCatalogPending = 0
         var totalCatalogFailed = 0
-        var attemptedIDs = Set<String>()
-        var successfulIDs = Set<String>()
-        var failedIDs = Set<String>()
+        var totalScheduled = 0
+        var batchOrdinal = 0
+        var continuation = NativeUploadQueueContinuation()
+        var windowIDs = ids
         do {
-            for (batchIndex, batch) in batches.enumerated() {
-                if nativePublicationCancellationRequested { break }
-                nativePublicationBatchNumber = batchIndex + 1
-                var run = try await deliveryService.startNativeUpload(
-                    assetIDs: batch,
-                    limit: batch.count,
-                    concurrency: 4
-                )
-                nativeUploadRun = run
-                if nativePublicationCancellationRequested, !run.runID.isEmpty {
-                    run = try await deliveryService.cancelNativeUpload(runID: run.runID)
-                    nativeUploadRun = run
+            while !windowIDs.isEmpty {
+                totalScheduled += windowIDs.count
+                let batches = stride(from: 0, to: windowIDs.count, by: 50).map {
+                    Array(windowIDs[$0..<min($0 + 50, windowIDs.count)])
                 }
-                totalRequested += run.requested
-                if run.requested == 0 { continue }
-                nativeUploadStatus = "Publishing shown queue • batch \(batchIndex + 1) of \(batches.count) • \(totalProcessed) of \(ids.count) processed."
-                while !run.isFinished {
-                    try await Task.sleep(nanoseconds: 1_000_000_000)
-                    run = try await deliveryService.nativeUploadStatus(runID: run.runID)
+                for batch in batches {
+                    if lifecycleUploadWorkflow.publicationCancellationRequested { break }
+                    batchOrdinal += 1
+                    nativePublicationBatchNumber = batchOrdinal
+                    var run = try await deliveryService.startNativeUpload(
+                        fixtureID: selectedFixtureID,
+                        assetIDs: batch,
+                        limit: batch.count,
+                        concurrency: 4
+                    )
                     nativeUploadRun = run
-                    nativeUploadStatus = "Publishing shown queue • batch \(batchIndex + 1) of \(batches.count) • \(totalProcessed + run.processed) of \(ids.count) processed • \(totalLive + run.live) live • \(totalFailed + run.failed) failed."
+                    if lifecycleUploadWorkflow.publicationCancellationRequested,
+                       !run.runID.isEmpty {
+                        run = try await deliveryService.cancelNativeUpload(runID: run.runID)
+                        nativeUploadRun = run
+                    }
+                    totalRequested += run.requested
+                    if run.requested == 0 {
+                        continuation.record(run.items)
+                        continue
+                    }
+                    nativeUploadStatus = "Uploading eligible queue • batch \(batchOrdinal) of \(nativePublicationBatchCount) • \(totalProcessed) of \(initialEligibleCount) processed."
+                    while !run.isFinished {
+                        try await Task.sleep(nanoseconds: 1_000_000_000)
+                        run = try await deliveryService.nativeUploadStatus(runID: run.runID)
+                        nativeUploadRun = run
+                        nativeUploadStatus = "\(run.publicationPhaseLabel) • batch \(batchOrdinal) of \(nativePublicationBatchCount) • \(totalProcessed + run.processed) of \(initialEligibleCount) processed • \(totalLive + run.live) website live • \(totalFailed + run.failed) failed."
+                    }
+                    continuation.record(run.items)
+                    totalProcessed += run.processed
+                    totalLive += run.live
+                    totalFailed += run.failed
+                    if !run.publicationPhase.isEmpty && run.status == "failed" {
+                        throw OwnerActionRunError.failed("Publication stopped during \(run.publicationPhaseLabel.lowercased()): \(run.lastError) Retry same run preserves uploaded objects.")
+                    }
+                    totalCatalogPending += run.items.lazy.filter {
+                        $0.status == "verified" && ["pending", "local"].contains($0.catalogState)
+                    }.count
+                    totalCatalogFailed += run.items.lazy.filter {
+                        $0.status == "verified" && $0.catalogState == "failed"
+                    }.count
+                    if run.status == "cancelled" { break }
                 }
-                attemptedIDs.formUnion(
-                    run.items.lazy.filter {
-                        ["verified", "live", "failed", "skipped"].contains($0.status)
-                    }.map(\.assetID)
+                guard continueThroughEligibleQueue,
+                      !lifecycleUploadWorkflow.publicationCancellationRequested else {
+                    break
+                }
+                let nextPlan = try await deliveryService.nativeUploadPlan(
+                    fixtureID: selectedFixtureID,
+                    offset: continuation.nextPlanOffset,
+                    limit: 200,
+                    order: queueOrder
                 )
-                totalProcessed += run.processed
-                totalLive += run.live
-                totalFailed += run.failed
-                totalCatalogPending += run.items.lazy.filter {
-                    $0.status == "verified" && ["pending", "local"].contains($0.catalogState)
-                }.count
-                totalCatalogFailed += run.items.lazy.filter {
-                    $0.status == "verified" && $0.catalogState == "failed"
-                }.count
-                successfulIDs.formUnion(
-                    run.items.lazy.filter { ["verified", "live"].contains($0.status) }.map(\.assetID)
+                let nextIDs = continuation.nextAssetIDs(in: nextPlan.items)
+                guard !nextIDs.isEmpty else { break }
+                windowIDs = nextIDs
+                nativePublicationBatchCount = max(
+                    nativePublicationBatchCount,
+                    batchOrdinal + NativeUploadQueueContinuation.batchCount(for: nextIDs.count)
                 )
-                failedIDs.formUnion(
-                    run.items.lazy.filter { $0.status == "failed" }.map(\.assetID)
-                )
-                if run.status == "cancelled" { break }
+                nativeUploadStatus = "Continuing automatically with the next \(nextIDs.count.formatted()) eligible asset\(nextIDs.count == 1 ? "" : "s") • \(continuation.failedIDs.count) failed and deferred."
             }
-            let skipped = nativePublicationCancellationRequested ? 0 : max(0, ids.count - totalRequested)
+            let skipped = lifecycleUploadWorkflow.publicationCancellationRequested
+                ? 0
+                : max(0, totalScheduled - totalRequested)
             let checksumVerified = totalLive + totalCatalogPending + totalCatalogFailed
             let completion = "Uploaded and checksum-verified \(checksumVerified) asset\(checksumVerified == 1 ? "" : "s"); \(totalLive) live on the public site."
                 + (totalCatalogPending > 0
@@ -7724,39 +8838,62 @@ final class BackstageViewModel: ObservableObject {
                 + (totalFailed > 0
                     ? " \(totalFailed) upload\(totalFailed == 1 ? "" : "s") failed and remain independently retryable."
                     : "")
-            await preserveNativeUploadTray(
-                afterAttempting: attemptedIDs,
-                successfulIDs: successfulIDs,
-                failedIDs: failedIDs
-            )
-            nativeUploadStatus = (nativePublicationCancellationRequested
-                ? "Stopped safely after \(totalProcessed) of \(ids.count); completed uploads remain verified and all unstarted items remain in the tray. "
+            if continueThroughEligibleQueue {
+                try await refreshNativeUploadPlanAfterContinuousRun(order: queueOrder)
+            } else {
+                await preserveNativeUploadTray(
+                    afterAttempting: continuation.attemptedIDs,
+                    successfulIDs: continuation.successfulIDs,
+                    failedIDs: continuation.failedIDs
+                )
+            }
+            nativeUploadStatus = (lifecycleUploadWorkflow.publicationCancellationRequested
+                ? "Stopped safely after \(totalProcessed) of \(totalScheduled); completed uploads remain verified and all unstarted items remain eligible. "
                 : completion)
                 + (skipped > 0 ? " \(skipped) changed eligibility before publication and were skipped safely." : "")
-                + (nativePublicationCancellationRequested
+                + (lifecycleUploadWorkflow.publicationCancellationRequested
                     ? " Retry resumes from the remaining independently eligible items."
-                    : failedIDs.isEmpty
-                    ? " This batch is complete; load the next 200 when ready."
-                    : " Failed items remain in this tray for retry.")
-                + (nativePublicationCancellationRequested ? "" : " Give Back completed for approved metadata.")
+                    : continuation.failedIDs.isEmpty
+                    ? " The eligible upload queue is complete."
+                    : " Failed items remain independently retryable; they did not stop the rest of the queue.")
+                + (lifecycleUploadWorkflow.publicationCancellationRequested
+                    ? ""
+                    : metadataGiveBackAllowed ? " Expo Give Back completed for approved metadata." : "")
         } catch {
-            if !attemptedIDs.isEmpty {
+            if continueThroughEligibleQueue {
+                try? await refreshNativeUploadPlanAfterContinuousRun(order: queueOrder)
+            } else if !continuation.attemptedIDs.isEmpty {
                 await preserveNativeUploadTray(
-                    afterAttempting: attemptedIDs,
-                    successfulIDs: successfulIDs,
-                    failedIDs: failedIDs
+                    afterAttempting: continuation.attemptedIDs,
+                    successfulIDs: continuation.successfulIDs,
+                    failedIDs: continuation.failedIDs
                 )
             }
             nativeUploadStatus = (totalProcessed > 0
-                ? "Published \(totalLive) before the run stopped; \(totalFailed) failed. "
+                ? "Uploaded \(totalProcessed) before the run stopped; \(totalFailed) failed. "
                 : "")
                 + userFacingMessage(for: error)
         }
     }
 
+    /// Reloads the authoritative first window after a continuous run so failed,
+    /// cancelled, or newly ineligible rows remain visible without stale cards.
+    private func refreshNativeUploadPlanAfterContinuousRun(
+        order: NativeUploadPlanOrder
+    ) async throws {
+        let plan = try await deliveryService.nativeUploadPlan(
+            fixtureID: selectedFixtureID,
+            limit: 200,
+            order: order
+        )
+        nativeUploadPlan = plan
+        await hydrateCurrentImageByteCounts(for: plan.items.map(\.id))
+        selectedDeliveryIDs.formIntersection(Set(plan.items.map(\.id)))
+    }
+
     func cancelNativePublication() async {
         guard isRunningNativePublication else { return }
-        nativePublicationCancellationRequested = true
+        lifecycleUploadWorkflow.requestPublicationCancellation()
         isCancellingNativePublication = true
         nativeUploadStatus = "Stopping safely after currently uploading assets finish…"
         guard let runID = nativeUploadRun?.runID, !runID.isEmpty else { return }
@@ -7765,6 +8902,53 @@ final class BackstageViewModel: ObservableObject {
         } catch {
             nativeUploadStatus = userFacingMessage(for: error)
             isCancellingNativePublication = false
+        }
+    }
+
+    func resumeFailedNativePublicationRun() async {
+        guard canStartCloudWorkflow,
+              let current = nativeUploadRun,
+              current.canResume else { return }
+        let catalogRecovery = current.runID.hasPrefix("catrec-")
+        isRunningDelivery = true
+        isRunningNativePublication = true
+        isRunningCatalogRecovery = catalogRecovery
+        nativePublicationBatchNumber = 1
+        nativePublicationBatchCount = 1
+        nativeUploadStatus = catalogRecovery
+            ? "Retrying the same failed catalog-only run from existing R2 receipts…"
+            : "Resuming the unfinished publication steps of this same run…"
+        defer {
+            nativePublicationBatchNumber = 0
+            nativePublicationBatchCount = 0
+            isRunningNativePublication = false
+            isRunningCatalogRecovery = false
+            isRunningDelivery = false
+        }
+        do {
+            var run = try await deliveryService.resumeNativeUpload(runID: current.runID)
+            nativeUploadRun = run
+            while !run.isFinished {
+                nativeUploadStatus = catalogRecovery
+                    ? "Retrying the same catalog-only run • \(run.processed) of \(run.requested) processed • \(run.remaining) remaining • no R2 upload."
+                    : "\(run.publicationPhaseLabel) • same run • \(run.processed) of \(run.requested) uploaded • \(run.remaining) unfinished."
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                run = try await deliveryService.nativeUploadStatus(runID: current.runID)
+                nativeUploadRun = run
+            }
+            if run.status == "failed" {
+                nativeUploadStatus = run.lastError.isEmpty
+                    ? "The upload run failed before it could finish. Retry uses this same run."
+                    : "The upload run failed: \(run.lastError) Retry uses this same run."
+            } else if run.status == "cancelled" {
+                nativeUploadStatus = "The upload run stopped safely. Completed items remain verified."
+            } else {
+                nativeUploadStatus = catalogRecovery
+                    ? "Catalog recovery retry finished: \(run.processed - run.failed) recovered • \(run.failed) failed • no R2 upload."
+                    : "Upload retry finished: \(run.processed) processed • \(run.live) website live • \(run.failed) failed."
+            }
+        } catch {
+            nativeUploadStatus = "Upload retry could not start: \(userFacingMessage(for: error))"
         }
     }
 
@@ -7839,16 +9023,69 @@ final class BackstageViewModel: ObservableObject {
         await runR2Reconciliation(commit: false)
     }
 
+    func recoverR2ReconciliationRuns() async {
+        guard !isReadOnlyAccessibilitySmoke else { return }
+        guard canStartCloudWorkflow else { return }
+        isRunningDelivery = true
+        isRunningR2Reconciliation = true
+        isCancellingR2Reconciliation = false
+        r2ReconciliationStatus = "Checking for interrupted R2 maintenance…"
+        defer {
+            isRunningDelivery = false
+            isRunningR2Reconciliation = false
+            isCancellingR2Reconciliation = false
+        }
+        do {
+            let recovery = try await deliveryService.recoverR2ReconciliationRuns()
+            guard var report = recovery.latestRun else {
+                r2ReconciliationStatus = "Ready"
+                return
+            }
+            r2Reconciliation = report
+            while !report.isFinished {
+                r2ReconciliationStatus = "Reattached to \(report.stage) • \(report.scanned) of \(report.requested) checked • \(report.remaining) remaining."
+                try await Task.sleep(for: .seconds(1))
+                report = try await deliveryService.r2ReconciliationStatus(runID: report.runID)
+                r2Reconciliation = report
+            }
+            if recovery.recoveredCancelledCount > 0 {
+                r2ReconciliationStatus = "Recovered \(recovery.recoveredCancelledCount.formatted()) stopped R2 run\(recovery.recoveredCancelledCount == 1 ? "" : "s") after the worker exited. Existing checkpoints were preserved; no new storage action started."
+            } else if recovery.recoveredFailedCount > 0 {
+                r2ReconciliationStatus = "Recovered \(recovery.recoveredFailedCount.formatted()) interrupted R2 run\(recovery.recoveredFailedCount == 1 ? "" : "s"). Existing checkpoints were preserved; start a new preview when ready."
+            } else if report.status == "cancelled" {
+                r2ReconciliationStatus = "The attached R2 run stopped safely after \(report.scanned) of \(report.requested); \(report.remaining) remain."
+            } else if report.status == "failed" {
+                r2ReconciliationStatus = report.errorText.isEmpty
+                    ? "The attached R2 run failed with its checkpoints preserved."
+                    : report.errorText
+            } else {
+                r2ReconciliationStatus = "The attached R2 run completed \(report.scanned) checkpoints."
+            }
+        } catch {
+            r2ReconciliationStatus = "R2 recovery check failed safely: \(userFacingMessage(for: error))"
+        }
+    }
+
     func commitR2Reconciliation() async {
         await runR2Reconciliation(commit: true)
     }
 
     private func runR2Reconciliation(commit: Bool) async {
-        guard !isRunningR2Reconciliation else { return }
+        guard canStartCloudWorkflow else {
+            r2ReconciliationStatus = isAIPassActive
+                ? "Finish the AI proposal pass before starting storage maintenance."
+                : isUpdateOperationInProgress
+                ? "Finish the Backstage update before starting storage maintenance."
+                : "Finish the current cloud workflow before starting storage maintenance."
+            return
+        }
         isRunningDelivery = true
         isRunningR2Reconciliation = true
         isCancellingR2Reconciliation = false
         r2ReconciliationCancellationRequested = false
+        r2ReconciliationStatus = commit
+            ? "Starting the guarded R2 reconciliation…"
+            : "Starting a read-only R2 reconciliation preview…"
         defer {
             isRunningDelivery = false
             isRunningR2Reconciliation = false
@@ -7903,11 +9140,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func deliver(ids: [String]) async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty, !ids.isEmpty else {
             deliveryStatus = "Choose a fixture and one or more approved items."
             return
         }
         isRunningDelivery = true
+        deliveryStatus = "Starting delivery for \(ids.count.formatted()) approved item\(ids.count == 1 ? "" : "s")…"
         deliveryCompleted = 0
         deliveryTotal = ids.count
         deliveryFailedIDs = []
@@ -7939,11 +9178,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadDeliverables() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             deliveryStatus = "Choose a fixture first."
             return
         }
         isRunningDelivery = true
+        deliveryStatus = "Loading delivery and share-link records…"
         defer { isRunningDelivery = false }
         do {
             deliverables = try await deliveryService.deliverables(fixtureID: selectedFixtureID)
@@ -7954,12 +9195,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func linkDeliverable() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         let link = deliverableShareLink.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !selectedFixtureID.isEmpty, URL(string: link) != nil else {
             deliveryStatus = "Choose a fixture and enter a complete share URL."
             return
         }
         isRunningDelivery = true
+        deliveryStatus = "Recording the ready \(deliverableKind.uppercased()) share link…"
         defer { isRunningDelivery = false }
         do {
             deliverables = try await deliveryService.linkDeliverable(
@@ -7975,10 +9218,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func loadPublicationPlan() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard !selectedFixtureID.isEmpty else {
             publicationStatus = "Choose a public fixture first."
             return
         }
+        isRunningDelivery = true
+        publicationStatus = "Building a read-only publication plan…"
+        defer { isRunningDelivery = false }
         do {
             let plan = try await deliveryService.publicationPlan(
                 fixtureID: selectedFixtureID,
@@ -7992,11 +9239,13 @@ final class BackstageViewModel: ObservableObject {
     }
 
     func publishEligible() async {
+        guard !isRunningDelivery, !isPhotosMaintenanceActive else { return }
         guard let publicationPlan, !publicationPlan.eligibleIDs.isEmpty else {
             publicationStatus = "Run the publication preview and select eligible assets first."
             return
         }
         isRunningDelivery = true
+        publicationStatus = "Starting publication for \(publicationPlan.eligibleIDs.count.formatted()) eligible item\(publicationPlan.eligibleIDs.count == 1 ? "" : "s")…"
         defer { isRunningDelivery = false }
         do {
             let report = try await deliveryService.publish(
@@ -8012,7 +9261,14 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func fixtureOperation(_ operation: () async throws -> Void) async {
+        guard !isRunningFixture, !isPhotosMaintenanceActive else {
+            fixtureStatus = isPhotosMaintenanceActive
+                ? "Finish Photos maintenance before changing the fixture."
+                : "Finish the current fixture operation first."
+            return
+        }
         isRunningFixture = true
+        fixtureStatus = "Working on the selected fixture…"
         defer { isRunningFixture = false }
         guard await prepareAuthenticatedOperation() else {
             fixtureStatus = authenticationOperationRecoveryMessage
@@ -8030,7 +9286,12 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func accessOperation(_ operation: () async throws -> Void) async {
+        guard !isRunningAccess else {
+            accessStatus = "Finish the current access operation first."
+            return
+        }
         isRunningAccess = true
+        accessStatus = "Saving access changes…"
         defer { isRunningAccess = false }
         guard await prepareAuthenticatedOperation() else {
             accessStatus = authenticationOperationRecoveryMessage
@@ -8108,7 +9369,7 @@ final class BackstageViewModel: ObservableObject {
             && cocoaError.code == NSURLErrorCancelled
     }
 
-    private func userFacingMessage(for error: Error) -> String {
+    func userFacingMessage(for error: Error) -> String {
         if let envelope = error as? APIErrorEnvelope {
             if envelope.error.code == "google_login_required" {
                 if authentication.phase == .needsEnrollment {
@@ -8163,6 +9424,11 @@ final class BackstageViewModel: ObservableObject {
     }
 
     private func runMetadata(commit: Bool) async {
+        guard metadataGiveBackAllowed else {
+            metadataStatus = "Give Back to Apple Photos is available only in Expo."
+            return
+        }
+        guard !isMetadataReviewOperationInProgress else { return }
         guard fixtureScopedActionsAllowed else {
             metadataStatus = "Current fixture unavailable; metadata give-back stayed closed."
             return
@@ -8178,6 +9444,9 @@ final class BackstageViewModel: ObservableObject {
             metadataGiveBackPlannedAssetIDs = nil
         }
         isRunningMetadata = true
+        metadataStatus = commit
+            ? "Writing and verifying approved metadata in Apple Photos…"
+            : "Building a read-only Apple Photos metadata plan…"
         defer { isRunningMetadata = false }
         if commit, !(await preparePhotosMutation()) {
             metadataStatus = photosMutationReadinessMessage()
@@ -8220,11 +9489,62 @@ final class BackstageViewModel: ObservableObject {
         return candidates
     }
 
+    private func returnedEditPreview(
+        forAssetID assetID: String,
+        maxPixelSize: Int
+    ) async throws -> PhotoPreview? {
+        guard let externalEditJobStore else { return nil }
+        let fixtureID = selectedFixtureID
+        let preview: PhotoPreview? = try await Task.detached(priority: .userInitiated) {
+            guard let source = try externalEditJobStore.currentReturnedSource(assetID: assetID, fixtureID: fixtureID) else {
+                return nil
+            }
+            let data = try Data(contentsOf: source.fileURL, options: [.mappedIfSafe])
+            return try PhotoPreview.fromLocalImageData(
+                data,
+                assetID: assetID,
+                maxPixelSize: maxPixelSize,
+                currentImageByteCount: source.byteCount
+            )
+        }.value
+        guard fixtureID == selectedFixtureID else { throw CancellationError() }
+        return preview
+    }
+
+    func invalidateCurrentRenditionCaches(for assetID: String) {
+        reviewWorkflow.thumbnailTasks[assetID]?.cancel()
+        reviewWorkflow.thumbnailTasks[assetID] = nil
+        reviewWorkflow.thumbnailTaskTokens[assetID] = nil
+        reviewThumbnails.removeValue(forKey: assetID)
+
+        galleryWorkflow.thumbnailTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTasks[assetID] = nil
+        galleryWorkflow.thumbnailTaskTokens[assetID] = nil
+        galleryWorkflow.thumbnailTimeoutTasks[assetID]?.cancel()
+        galleryWorkflow.thumbnailTimeoutTasks[assetID] = nil
+        cullingThumbnails.removeValue(forKey: assetID)
+        galleryWorkflow.basicThumbnails.removeValue(forKey: assetID)
+
+        lifecycleUploadWorkflow.cancelThumbnailTask(for: assetID)
+        lifecycleThumbnails.removeValue(forKey: assetID)
+        nativeUploadThumbnails.removeValue(forKey: assetID)
+        nativeUploadRenditionLabels.removeValue(forKey: assetID)
+        if focusedCullingAssetID == assetID {
+            photoPreview = nil
+        }
+    }
+
     private func previewForAsset(
         forAssetID assetID: String,
         preferredIdentifier: String? = nil,
         maxPixelSize: Int
     ) async throws -> PhotoPreview {
+        if let preview = try await returnedEditPreview(
+            forAssetID: assetID,
+            maxPixelSize: maxPixelSize
+        ) {
+            return preview
+        }
         var lastError: Error?
         for identifier in photoLibraryIdentifierCandidates(
             for: assetID,
@@ -8250,6 +9570,12 @@ final class BackstageViewModel: ObservableObject {
         preferredIdentifier: String? = nil,
         maxPixelSize: Int
     ) async throws -> PhotoPreview {
+        if let preview = try await returnedEditPreview(
+            forAssetID: assetID,
+            maxPixelSize: maxPixelSize
+        ) {
+            return preview
+        }
         var lastError: Error?
         for identifier in photoLibraryIdentifierCandidates(
             for: assetID,
@@ -8275,6 +9601,12 @@ final class BackstageViewModel: ObservableObject {
         preferredIdentifier: String? = nil,
         maxPixelSize: Int
     ) async throws -> PhotoPreview {
+        if let preview = try await returnedEditPreview(
+            forAssetID: assetID,
+            maxPixelSize: maxPixelSize
+        ) {
+            return preview
+        }
         var lastError: Error?
         for identifier in photoLibraryIdentifierCandidates(
             for: assetID,
@@ -8298,14 +9630,50 @@ final class BackstageViewModel: ObservableObject {
     private func exportOriginalForAsset(
         forAssetID assetID: String,
         preferredIdentifier: String? = nil,
-        to directory: URL
+        to directory: URL,
+        strictMaster: Bool = false
     ) async throws -> PhotoExportReceipt {
+        let fixtureID = selectedFixtureID
+        if let externalEditJobStore,
+           let receipt = try await Task.detached(priority: .userInitiated, operation: {
+               guard let source = try externalEditJobStore.currentReturnedSource(assetID: assetID, fixtureID: fixtureID) else {
+                   return nil as PhotoExportReceipt?
+               }
+               try FileManager.default.createDirectory(
+                   at: directory,
+                   withIntermediateDirectories: true
+               )
+               let filename = "edited-\(source.sourceVersionID.prefix(12)).\(source.fileURL.pathExtension.lowercased())"
+               let destination = directory.appendingPathComponent(filename)
+               if FileManager.default.fileExists(atPath: destination.path) {
+                   try FileManager.default.removeItem(at: destination)
+               }
+               try FileManager.default.copyItem(at: source.fileURL, to: destination)
+               return PhotoExportReceipt(
+                   assetID: assetID,
+                   filename: filename,
+                   destination: destination,
+                   uniformTypeIdentifier: UTType(filenameExtension: destination.pathExtension)?.identifier
+                       ?? UTType.image.identifier,
+                   byteCount: source.byteCount,
+                   checksumSHA256: source.checksumSHA256
+               )
+           }).value {
+            return receipt
+        }
         var lastError: Error?
         for identifier in photoLibraryIdentifierCandidates(
             for: assetID,
             preferredIdentifier: preferredIdentifier
         ) {
             do {
+                if strictMaster {
+                    return try await photoLibrary.exportOriginalMaster(
+                        localIdentifier: identifier,
+                        to: directory,
+                        allowICloudDownloads: true
+                    )
+                }
                 return try await photoLibrary.exportOriginal(
                     localIdentifier: identifier,
                     to: directory

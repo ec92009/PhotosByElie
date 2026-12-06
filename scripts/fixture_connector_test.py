@@ -5,6 +5,7 @@ import hashlib
 import os
 import sqlite3
 import subprocess
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -37,6 +38,92 @@ def action(mode, **manifest):
 
 
 class FixtureConnectorTest(unittest.TestCase):
+    def test_r2_recovery_mode_surfaces_the_durable_terminal_receipt(self):
+        recovery = {
+            "ok": True,
+            "activeCount": 0,
+            "recoveredCancelledCount": 1,
+            "recoveredFailedCount": 0,
+            "latestRun": {"runId": "r2rec-stopped", "status": "cancelled"},
+        }
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "local_server.recover_r2_reconciliation_runs",
+            return_value=recovery,
+        ) as recover:
+            root = Path(temp_dir)
+            result = local_server.new_owner_connector_result(
+                root,
+                action("r2-reconciliation-run-recover"),
+            )
+
+        recover.assert_called_once_with(
+            root,
+            worker_alive=local_server._r2_reconciliation_worker_alive,
+        )
+        self.assertFalse(result["result"]["readOnly"])
+        self.assertEqual(
+            result["result"]["reconciliationRecovery"]["latestRun"]["status"],
+            "cancelled",
+        )
+
+    def test_r2_start_uses_a_detached_receipt_backed_worker(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "local_server.recover_r2_reconciliation_runs",
+            return_value={
+                "activeCount": 0,
+                "recoveredCancelledCount": 1,
+                "recoveredFailedCount": 0,
+                "latestRun": None,
+            },
+        ), patch(
+            "local_server.create_r2_reconciliation_run",
+            return_value={"runId": "r2rec-new", "status": "running"},
+        ) as create, patch(
+            "local_server.reconciliation_run_status",
+            return_value={"runId": "r2rec-new", "status": "running"},
+        ), patch(
+            "local_server._connector_runtime_script",
+            return_value=Path("/runtime/scripts/native_r2_reconciliation.py"),
+        ), patch(
+            "local_server.subprocess.Popen",
+            return_value=SimpleNamespace(pid=4242),
+        ) as popen:
+            root = Path(temp_dir)
+            result = local_server._start_r2_reconciliation_run(root, commit=False)
+
+        create.assert_called_once()
+        self.assertEqual(create.call_args.kwargs["commit"], False)
+        self.assertTrue(create.call_args.kwargs["worker_token"])
+        command = popen.call_args.args[0]
+        self.assertIn("/runtime/scripts/native_r2_reconciliation.py", command)
+        self.assertIn("--run-id", command)
+        self.assertIn("r2rec-new", command)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.assertTrue(result["started"])
+        self.assertFalse(result["attached"])
+        self.assertEqual(result["pid"], 4242)
+        self.assertEqual(result["recoveredCancelledCount"], 1)
+
+    def test_public_catalog_deploy_mode_returns_the_verified_receipt(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "local_server.deploy_public_catalog",
+            return_value={
+                "ok": True,
+                "state": "verified",
+                "deploymentId": "catalog-deploy-1",
+                "projectionRevision": 42,
+            },
+        ) as deploy:
+            root = Path(temp_dir)
+            result = local_server.new_owner_connector_result(
+                root,
+                action("public-catalog-deploy"),
+            )
+
+        deploy.assert_called_once_with(root)
+        self.assertFalse(result["result"]["readOnly"])
+        self.assertEqual(result["result"]["catalogDeployment"]["state"], "verified")
+
     def test_photos_sync_db_writes_retry_transient_locks(self):
         attempts = 0
 
@@ -719,6 +806,19 @@ class FixtureConnectorTest(unittest.TestCase):
             self.assertTrue(run["started"])
             start.assert_called_once_with(root, run["runId"])
 
+            with patch.object(local_server, "_start_native_publication_run", return_value={"started": True}) as execute:
+                prepared = local_server.new_owner_connector_result(root, action("asset-upload-run-start", assetIds=["asset-1"], prepareOnly=True))
+                execute.assert_not_called()
+                prepared_id = prepared["result"]["uploadRun"]["runId"]
+                with connect(root) as connection:
+                    count_before = connection.execute("SELECT count(*) FROM asset_upload_runs").fetchone()[0]
+                resumed = local_server.new_owner_connector_result(root, action("asset-upload-run-start", runId=prepared_id))
+                execute.assert_called_once_with(root, prepared_id)
+                self.assertEqual(resumed["result"]["uploadRun"]["runId"], prepared_id)
+                with connect(root) as connection:
+                    self.assertEqual(connection.execute("SELECT count(*) FROM asset_upload_runs").fetchone()[0], count_before)
+
+
             status = local_server.new_owner_connector_result(
                 root,
                 action("asset-upload-run-status", runId=run["runId"]),
@@ -726,6 +826,90 @@ class FixtureConnectorTest(unittest.TestCase):
             self.assertTrue(status["result"]["readOnly"])
             self.assertEqual(status["result"]["uploadRun"]["requested"], 1)
             self.assertEqual(status["result"]["uploadRun"]["remaining"], 1)
+
+            with sidecar_state_db.connect(root) as connection:
+                connection.execute(
+                    """
+                    UPDATE asset_upload_runs
+                    SET status = 'failed', last_error = 'database is locked'
+                    WHERE run_id = ?
+                    """,
+                    (run["runId"],),
+                )
+                connection.commit()
+            recovery = local_server.new_owner_connector_result(
+                root,
+                action("asset-upload-run-recover"),
+            )
+            self.assertFalse(recovery["result"]["readOnly"])
+            self.assertEqual(
+                recovery["result"]["uploadRecovery"]["latestFailedRun"]["runId"],
+                run["runId"],
+            )
+            with patch.object(
+                local_server,
+                "_start_native_publication_run",
+                return_value={"started": True, "attached": False, "pid": 43},
+            ) as resume:
+                resumed = local_server.new_owner_connector_result(
+                    root,
+                    action("asset-upload-run-resume", runId=run["runId"]),
+                )
+            resumed_run = resumed["result"]["uploadRun"]
+            self.assertFalse(resumed["result"]["readOnly"])
+            self.assertEqual(resumed_run["runId"], run["runId"])
+            self.assertEqual(resumed_run["lastError"], "database is locked")
+            self.assertTrue(resumed_run["started"])
+            resume.assert_called_once_with(root, run["runId"], retry_failed=True)
+
+    def test_connector_plans_and_starts_catalog_only_recovery(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            plan = {
+                "ok": True,
+                "readOnly": True,
+                "candidateCount": 12,
+                "recoverableCount": 10,
+                "blockedCount": 2,
+                "batchLimit": 50,
+            }
+            with patch.object(local_server, "catalog_recovery_plan", return_value=plan):
+                preview = local_server.new_owner_connector_result(
+                    root,
+                    action("asset-catalog-recovery-plan", fixtureId="fixture-expo"),
+                )
+            self.assertTrue(preview["result"]["readOnly"])
+            self.assertEqual(
+                preview["result"]["catalogRecoveryPlan"]["recoverableCount"],
+                10,
+            )
+
+            run = {
+                "runId": "catrec-test",
+                "status": "queued",
+                "count": 10,
+                "catalogRecovery": True,
+            }
+            with (
+                patch.object(local_server, "create_catalog_recovery_run", return_value=run),
+                patch.object(
+                    local_server,
+                    "_start_native_publication_run",
+                    return_value={"started": True, "pid": 42},
+                ) as start,
+            ):
+                created = local_server.new_owner_connector_result(
+                    root,
+                    action(
+                        "asset-catalog-recovery-run-start",
+                        fixtureId="fixture-expo",
+                        limit=50,
+                        concurrency=4,
+                    ),
+                )
+            self.assertFalse(created["result"]["readOnly"])
+            self.assertTrue(created["result"]["uploadRun"]["catalogRecovery"])
+            start.assert_called_once_with(root, "catrec-test", catalog_recovery=True)
 
     def test_connector_imports_photos_snapshot_and_previews_r2_reconciliation(self):
         with tempfile.TemporaryDirectory() as temp_dir:

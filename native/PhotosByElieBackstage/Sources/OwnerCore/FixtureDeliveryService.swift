@@ -112,11 +112,12 @@ public struct NativeUploadRunItem: Identifiable, Sendable, Equatable {
     public var status: String
     public var catalogState: String
     public var errorText: String
+    public var publicAccessExpiresAt: Date? = nil
 
     public var workflowStage: AssetWorkflowStage {
         let cleanCatalog = catalogState.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if cleanCatalog == "live" { return .live }
-        if ["pending", "local"].contains(cleanCatalog) { return .publishing }
+        if cleanCatalog == "live", let expiry = publicAccessExpiresAt, expiry > Date() { return .live }
+        if ["pending", "local", "live"].contains(cleanCatalog) { return .publishing }
         let cleanStatus = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if ["live", "verified", "uploaded"].contains(cleanStatus) {
             return .fullResolutionUploaded
@@ -220,8 +221,15 @@ public struct NativeUploadPlan: Sendable, Equatable {
     public var projectionFailedCount: Int
     public var deploymentPendingCount: Int
     public var deploymentFailedCount: Int
-    public var liveOnWebsiteCount: Int
-    public var liveCount: Int
+    private var observedLiveCount: Int
+    public var publicAccessExpiresAt: Date?
+    public var catalogDeployedCount: Int
+    public var publicAccessPendingCount: Int { max(0, catalogDeployedCount - liveOnWebsiteCount) }
+    public var liveOnWebsiteCount: Int {
+        guard let expiry = publicAccessExpiresAt, expiry > Date() else { return 0 }
+        return observedLiveCount
+    }
+    public var liveCount: Int { liveOnWebsiteCount }
     public var order: NativeUploadPlanOrder
     public var offset: Int
     public var limit: Int
@@ -262,6 +270,8 @@ public struct NativeUploadPlan: Sendable, Equatable {
         deploymentPendingCount: Int = 0,
         deploymentFailedCount: Int = 0,
         liveOnWebsiteCount: Int? = nil,
+        publicAccessExpiresAt: Date? = nil,
+        catalogDeployedCount: Int = 0,
         order: NativeUploadPlanOrder = .oldest,
         offset: Int,
         limit: Int,
@@ -280,8 +290,9 @@ public struct NativeUploadPlan: Sendable, Equatable {
         self.projectionFailedCount = projectionFailedCount
         self.deploymentPendingCount = deploymentPendingCount
         self.deploymentFailedCount = deploymentFailedCount
-        self.liveOnWebsiteCount = liveOnWebsiteCount ?? liveCount
-        self.liveCount = liveOnWebsiteCount ?? liveCount
+        self.observedLiveCount = liveOnWebsiteCount ?? liveCount
+        self.publicAccessExpiresAt = publicAccessExpiresAt
+        self.catalogDeployedCount = catalogDeployedCount
         self.order = order
         self.offset = offset
         self.limit = limit
@@ -301,12 +312,62 @@ public struct NativeUploadRun: Sendable, Equatable {
     public var concurrency: Int
     public var startedAt: String
     public var completedAt: String
+    public var lastError: String
     public var cancelRequested: Bool
     public var items: [NativeUploadRunItem]
+    public var publicationPhase: String = ""
+
+    public var canResume: Bool {
+        remaining > 0 && (status == "failed" || (status == "cancelled" && !publicationPhase.isEmpty))
+    }
+
+    public var publicationPhaseLabel: String {
+        switch publicationPhase {
+        case "upload": "Uploading and checking stored bytes"
+        case "registration": "Registering exact public previews"
+        case "catalog": "Deploying and verifying the catalog"
+        case "verification": "Verifying public photo access"
+        case "complete": "Public publication verified"
+        default: "Uploading"
+        }
+    }
 
     public var isFinished: Bool {
         ["completed", "completed-with-errors", "failed", "cancelled"].contains(status)
     }
+}
+
+public struct NativeUploadRecoveryReport: Sendable, Equatable {
+    public var completedZeroCount: Int
+    public var failedReceiptCount: Int
+    public var needsReviewCount: Int
+    public var latestFailedRun: NativeUploadRun?
+}
+
+public struct NativeCatalogRecoveryPlan: Sendable, Equatable {
+    public var fixtureID: String
+    public var candidateCount: Int
+    public var recoverableCount: Int
+    public var blockedCount: Int
+    public var retryableFailureCount: Int
+    public var batchLimit: Int
+}
+
+public struct PublicCatalogDeploymentReport: Sendable, Equatable {
+    public var state: String
+    public var pushed: Bool
+    public var commitSHA: String
+    public var deploymentID: String
+    public var projectionRevision: Int
+    public var projectionSHA256: String
+    public var remoteSHA256: String
+    public var mediaCount: Int
+    public var publicURL: String
+    public var verifiedAt: String
+    public var attempts: Int
+    public var errorText: String
+
+    public var isVerified: Bool { state == "verified" }
 }
 
 public struct R2ReconciliationItem: Identifiable, Sendable, Equatable {
@@ -339,6 +400,13 @@ public struct R2ReconciliationReport: Sendable, Equatable {
     public var isFinished: Bool {
         ["completed", "failed", "cancelled"].contains(status)
     }
+}
+
+public struct R2ReconciliationRecoveryReport: Sendable, Equatable {
+    public var activeCount: Int
+    public var recoveredCancelledCount: Int
+    public var recoveredFailedCount: Int
+    public var latestRun: R2ReconciliationReport?
 }
 
 public struct PhotosSyncReport: Sendable, Equatable {
@@ -374,6 +442,7 @@ public actor FixtureDeliveryService {
     private let runner: OwnerActionRunner
     private let connectorID: String
     private let sourceStore: OwnerAssetSourceSQLiteStore?
+    private let nativeExecutionMonitor: NativeUploadExecutionMonitor
 
     public init(
         runner: OwnerActionRunner,
@@ -381,6 +450,7 @@ public actor FixtureDeliveryService {
         nativeDatabaseURL: URL? = OwnerReviewDatabaseLocator().resolve()
     ) {
         self.runner = runner
+        self.nativeExecutionMonitor = NativeUploadExecutionMonitor(runner: runner)
         self.connectorID = connectorID
         self.sourceStore = nativeDatabaseURL.map {
             OwnerAssetSourceSQLiteStore(databaseURL: $0)
@@ -427,17 +497,57 @@ public actor FixtureDeliveryService {
     }
 
     public func startNativeUpload(
+        fixtureID: String = "",
         assetIDs: [String] = [],
         limit: Int = 50,
         concurrency: Int = 4
     ) async throws -> NativeUploadRun {
         let action = try await fixtureAction(
             mode: "asset-upload-run-start",
-            fixtureID: "",
+            fixtureID: fixtureID,
             extra: [
+                "prepareOnly": .bool(true),
                 "assetIds": .array(clean(assetIDs).map(JSONValue.string)),
                 "limit": .number(Double(limit)),
                 "concurrency": .number(Double(concurrency)),
+            ]
+        )
+        let run = try decodeNativeUploadRun(action)
+        if run.requested > 0 { try await enqueueNativeExecution(runID: run.runID, mode: "asset-upload-run-start") }
+        return run
+    }
+
+    public func nativeCatalogRecoveryPlan(
+        fixtureID: String
+    ) async throws -> NativeCatalogRecoveryPlan {
+        let action = try await fixtureAction(
+            mode: "asset-catalog-recovery-plan",
+            fixtureID: fixtureID
+        )
+        guard let plan = action.result?["catalogRecoveryPlan"]?.objectValue else {
+            throw FixtureDeliveryError.missingResult("catalogRecoveryPlan")
+        }
+        return NativeCatalogRecoveryPlan(
+            fixtureID: plan["fixtureId"]?.stringValue ?? fixtureID,
+            candidateCount: plan["candidateCount"]?.intValue ?? 0,
+            recoverableCount: plan["recoverableCount"]?.intValue ?? 0,
+            blockedCount: plan["blockedCount"]?.intValue ?? 0,
+            retryableFailureCount: plan["retryableFailureCount"]?.intValue ?? 0,
+            batchLimit: plan["batchLimit"]?.intValue ?? 50
+        )
+    }
+
+    public func startNativeCatalogRecovery(
+        fixtureID: String,
+        limit: Int = 50,
+        concurrency: Int = 4
+    ) async throws -> NativeUploadRun {
+        let action = try await fixtureAction(
+            mode: "asset-catalog-recovery-run-start",
+            fixtureID: fixtureID,
+            extra: [
+                "limit": .number(Double(max(1, min(50, limit)))),
+                "concurrency": .number(Double(max(1, min(8, concurrency)))),
             ]
         )
         return try decodeNativeUploadRun(action)
@@ -503,6 +613,8 @@ public actor FixtureDeliveryService {
             deploymentPendingCount: plan["deploymentPendingCount"]?.intValue ?? 0,
             deploymentFailedCount: plan["deploymentFailedCount"]?.intValue ?? 0,
             liveOnWebsiteCount: plan["liveOnWebsiteCount"]?.intValue,
+            publicAccessExpiresAt: publicAccessDate(plan["publicAccessExpiresAt"]?.stringValue),
+            catalogDeployedCount: plan["catalogDeployedCount"]?.intValue ?? 0,
             order: NativeUploadPlanOrder(
                 rawValue: plan["order"]?.stringValue ?? NativeUploadPlanOrder.oldest.rawValue
             ) ?? .oldest,
@@ -523,7 +635,76 @@ public actor FixtureDeliveryService {
             fixtureID: "",
             extra: ["runId": .string(cleanRunID)]
         )
-        return try decodeNativeUploadRun(action)
+        return try await nativeExecutionMonitor.status(decodeNativeUploadRun(action))
+    }
+
+    public func recoverNativeUploadRuns() async throws -> NativeUploadRecoveryReport {
+        let action = try await fixtureAction(
+            mode: "asset-upload-run-recover",
+            fixtureID: ""
+        )
+        guard let recovery = action.result?["uploadRecovery"]?.objectValue else {
+            throw FixtureDeliveryError.missingResult("uploadRecovery")
+        }
+        let latest = recovery["latestFailedRun"]?.objectValue
+        return NativeUploadRecoveryReport(
+            completedZeroCount: recovery["completedZeroCount"]?.intValue ?? 0,
+            failedReceiptCount: recovery["failedReceiptCount"]?.intValue ?? 0,
+            needsReviewCount: recovery["needsReviewCount"]?.intValue ?? 0,
+            latestFailedRun: latest.map { nativeUploadRun(from: $0) }
+        )
+    }
+
+    public func deployPublicCatalog() async throws -> PublicCatalogDeploymentReport {
+        let action = try await fixtureAction(
+            mode: "public-catalog-deploy",
+            fixtureID: ""
+        )
+        guard let deployment = action.result?["catalogDeployment"]?.objectValue else {
+            throw FixtureDeliveryError.missingResult("catalogDeployment")
+        }
+        return PublicCatalogDeploymentReport(
+            state: deployment["state"]?.stringValue ?? "failed",
+            pushed: deployment["pushed"]?.boolValue ?? false,
+            commitSHA: deployment["commitSha"]?.stringValue ?? "",
+            deploymentID: deployment["deploymentId"]?.stringValue ?? "",
+            projectionRevision: deployment["projectionRevision"]?.intValue ?? 0,
+            projectionSHA256: deployment["projectionSha256"]?.stringValue ?? "",
+            remoteSHA256: deployment["remoteSha256"]?.stringValue ?? "",
+            mediaCount: deployment["mediaCount"]?.intValue ?? 0,
+            publicURL: deployment["publicUrl"]?.stringValue ?? "",
+            verifiedAt: deployment["verifiedAt"]?.stringValue ?? "",
+            attempts: deployment["attempts"]?.intValue ?? 0,
+            errorText: deployment["error"]?.stringValue ?? ""
+        )
+    }
+
+    public func verifyPublicAccess(fixtureID: String) async throws -> String {
+        let action = try await fixtureAction(mode: "public-access-verify", fixtureID: fixtureID,
+            extra: ["limit": .number(20)])
+        guard let result = action.result?["publicAccessVerification"]?.objectValue else {
+            throw FixtureDeliveryError.missingResult("publicAccessVerification")
+        }
+        let checked = result["checked"]?.intValue ?? 0
+        let allowed = result["allowed"]?.intValue ?? 0
+        let pending = result["pending"]?.intValue ?? 0
+        let blocked = result["blocked"]?.intValue ?? 0
+        let failed = result["failed"]?.intValue ?? 0
+        let reasons = result["items"]?.arrayValue?.compactMap { value -> String? in
+            guard let item = value.objectValue, item["state"]?.stringValue != "allowed" else { return nil }
+            return item["reason"]?.stringValue
+        } ?? []
+        return "Checked \(checked): \(allowed) public access verified for up to 5 minutes, \(pending) registration pending, \(blocked) blocked, \(failed) failed. Uploads unchanged."
+            + (reasons.first.map { " \($0). Reconcile the exact registration or receipt, then retry; do not re-upload." } ?? "")
+    }
+
+    private func publicAccessDate(_ text: String?) -> Date? {
+        guard let text, !text.isEmpty else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = parser.date(from: text) { return date }
+        parser.formatOptions = [.withInternetDateTime]
+        return parser.date(from: text)
     }
 
     public func cancelNativeUpload(runID: String) async throws -> NativeUploadRun {
@@ -532,6 +713,20 @@ public actor FixtureDeliveryService {
             runID: runID
         )
         return try decodeNativeUploadRun(action)
+    }
+
+    public func resumeNativeUpload(runID: String) async throws -> NativeUploadRun {
+        if runID.hasPrefix("catrec-") {
+            return try decodeNativeUploadRun(await runAction(mode: "asset-upload-run-resume", runID: runID))
+        }
+        try await enqueueNativeExecution(runID: runID, mode: "asset-upload-run-resume")
+        return try await nativeUploadStatus(runID: runID)
+    }
+
+    private func enqueueNativeExecution(runID: String, mode: String) async throws {
+        let action = try await fixtureAction(mode: mode, fixtureID: "",
+            extra: ["runId": .string(runID)], enqueue: true)
+        await nativeExecutionMonitor.record(runID: runID, actionID: action.id)
     }
 
     public func startR2Reconciliation(commit: Bool = false) async throws -> R2ReconciliationReport {
@@ -553,6 +748,24 @@ public actor FixtureDeliveryService {
         return try decodeR2Reconciliation(action, commit: false)
     }
 
+    public func recoverR2ReconciliationRuns() async throws -> R2ReconciliationRecoveryReport {
+        let action = try await fixtureAction(
+            mode: "r2-reconciliation-run-recover",
+            fixtureID: ""
+        )
+        guard let recovery = action.result?["reconciliationRecovery"]?.objectValue else {
+            throw FixtureDeliveryError.missingResult("reconciliationRecovery")
+        }
+        return R2ReconciliationRecoveryReport(
+            activeCount: recovery["activeCount"]?.intValue ?? 0,
+            recoveredCancelledCount: recovery["recoveredCancelledCount"]?.intValue ?? 0,
+            recoveredFailedCount: recovery["recoveredFailedCount"]?.intValue ?? 0,
+            latestRun: recovery["latestRun"]?.objectValue.map {
+                r2Reconciliation(from: $0, commit: false)
+            }
+        )
+    }
+
     public func r2Reconciliation(commit: Bool = false) async throws -> R2ReconciliationReport {
         let action = try await fixtureAction(
             mode: commit ? "r2-reconciliation-commit" : "r2-reconciliation-plan",
@@ -568,6 +781,13 @@ public actor FixtureDeliveryService {
         guard let result = action.result?["reconciliation"]?.objectValue else {
             throw FixtureDeliveryError.missingResult("reconciliation")
         }
+        return r2Reconciliation(from: result, commit: commit)
+    }
+
+    private func r2Reconciliation(
+        from result: [String: JSONValue],
+        commit: Bool
+    ) -> R2ReconciliationReport {
         let items = (result["actions"]?.arrayValue ?? []).compactMap { value -> R2ReconciliationItem? in
             guard let item = value.objectValue,
                   let key = item["key"]?.stringValue else { return nil }
@@ -819,6 +1039,10 @@ public actor FixtureDeliveryService {
         guard let result = action.result?["uploadRun"]?.objectValue else {
             throw FixtureDeliveryError.missingResult("uploadRun")
         }
+        return nativeUploadRun(from: result)
+    }
+
+    private func nativeUploadRun(from result: [String: JSONValue]) -> NativeUploadRun {
         let items = (result["items"]?.arrayValue ?? []).compactMap { value -> NativeUploadRunItem? in
             guard let item = value.objectValue,
                   let assetID = item["asset_id"]?.stringValue ?? item["assetId"]?.stringValue
@@ -831,7 +1055,8 @@ public actor FixtureDeliveryService {
                     ?? "not-applicable",
                 errorText: item["error_text"]?.stringValue
                     ?? item["errorText"]?.stringValue
-                    ?? ""
+                    ?? "",
+                publicAccessExpiresAt: publicAccessDate(item["public_access_expires_at"]?.stringValue)
             )
         }
         return NativeUploadRun(
@@ -849,8 +1074,10 @@ public actor FixtureDeliveryService {
             concurrency: result["concurrency"]?.intValue ?? 1,
             startedAt: result["startedAt"]?.stringValue ?? "",
             completedAt: result["completedAt"]?.stringValue ?? "",
+            lastError: result["lastError"]?.stringValue ?? "",
             cancelRequested: result["cancelRequested"]?.boolValue ?? false,
-            items: items
+            items: items,
+            publicationPhase: result["publicationPhase"]?.stringValue ?? ""
         )
     }
 
@@ -869,13 +1096,13 @@ public actor FixtureDeliveryService {
     private func fixtureAction(
         mode: String,
         fixtureID: String,
-        extra: [String: JSONValue] = [:]
+        extra: [String: JSONValue] = [:],
+        enqueue: Bool = false
     ) async throws -> OwnerAction {
         var manifest = extra
         manifest["mode"] = .string(mode)
         manifest["fixtureId"] = .string(fixtureID)
-        return try await runner.submit(
-            OwnerActionCreate(
+        let request = OwnerActionCreate(
                 actionKind: "sidecar-culling-review",
                 target: connectorID,
                 payload: [
@@ -884,10 +1111,10 @@ public actor FixtureDeliveryService {
                     "requestedConnector": .string(connectorID),
                     "queuedAt": .string(ISO8601DateFormatter().string(from: Date())),
                 ]
-            ),
-            idempotencyKey: ["native-delivery", mode, fixtureID, UUID().uuidString]
-                .joined(separator: ":")
-        )
+            )
+        let key = ["native-delivery", mode, fixtureID, UUID().uuidString].joined(separator: ":")
+        return try await enqueue ? runner.enqueue(request, idempotencyKey: key)
+            : runner.submit(request, idempotencyKey: key)
     }
 
     private func adoption(

@@ -38,6 +38,36 @@ private actor RecordingLocalFixtureReviewService: LocalFixtureReviewServing {
 
 @Suite("OwnerCore contract")
 struct OwnerCoreTests {
+    @Test("External edit controls name the exact single source and summarize composites")
+    @MainActor
+    func externalEditControlsNameTheirSources() {
+        let first = ExternalEditSource(
+            position: 0,
+            assetID: "asset-1",
+            photoLibraryIdentifier: "photo-1",
+            originalFilename: "D5H_3422.NEF"
+        )
+        let second = ExternalEditSource(
+            position: 1,
+            assetID: "asset-2",
+            photoLibraryIdentifier: "photo-2",
+            originalFilename: "D5H_3423.NEF"
+        )
+
+        #expect(
+            BackstageExternalEditWorkflowState.label(
+                editorName: "Pixelmator Pro",
+                sources: [first]
+            ) == "Pixelmator Pro · D5H_3422.NEF"
+        )
+        #expect(
+            BackstageExternalEditWorkflowState.label(
+                editorName: "Pixelmator Pro",
+                sources: [second, first]
+            ) == "Pixelmator Pro · 2 source photos"
+        )
+    }
+
     @Test("PhotoKit cloud identifiers fail closed before native lookup")
     func photoKitCloudIdentifiersFailClosed() {
         let valid = "59647679-9EB0-46ED-9C2B-C98F61B58733:001:AZ69uAIW4v3U2XVypE0h8yYVh8mQ"
@@ -54,9 +84,33 @@ struct OwnerCoreTests {
             "59647679-9EB0-46ED-9C2B-C98F61B58733:001:",
             "59647679-9EB0-46ED-9C2B-C98F61B58733:001:not valid whitespace",
             "apple-photos-cloud://",
+            valid + ":",
+            valid + ":relative.photoslibrary",
+            valid + ":https://example.com/Photos.photoslibrary",
+            valid + ":/Users/test/Pictures/not-a-library",
+            valid + ":/Users/test/../Photos.photoslibrary",
+            valid + ":/Users/test/\nPhotos.photoslibrary",
+            valid + ":/" + String(repeating: "a", count: 2_048) + ".photoslibrary",
         ] {
             #expect(PhotoLibraryIdentifier.cloudValue(from: invalid) == nil)
         }
+    }
+
+    @Test("Library-qualified cloud IDs preserve the exact PhotoKit value before canonical fallback")
+    func libraryQualifiedPhotoKitCloudIdentifiers() {
+        let canonical = "2D6EA505-842A-4D9C-8531-3FA17544676E:001:ARBnhrL/L7i/ea0Vzg6V6iGEZBdQ"
+        for library in ["/Users/example/Pictures/Photos Library.photoslibrary",
+                        "/Volumes/Photo Archive/Family: photos.photoslibrary"] {
+            let qualified = canonical + ":" + library
+            #expect(PhotoLibraryIdentifier.cloudValue(from: qualified) == qualified)
+            #expect(PhotoLibraryIdentifier.cloudValue(from: "apple-photos-cloud://" + qualified) == qualified)
+            #expect(PhotoLibraryIdentifier.cloudLookupValues(from: qualified) == [qualified, canonical])
+        }
+        // Similar filenames never enter this resolver, and distinct cloud IDs
+        // remain distinct even when they carry the same library qualifier.
+        let other = "63BA2006-3D55-497D-91B6-0966AAA9FD95:001:Aduek8sHzW7OqFthWSPtcz2293f7"
+        #expect(PhotoLibraryIdentifier.cloudLookupValues(from: other) == [other])
+        #expect(PhotoLibraryIdentifier.cloudLookupValues(from: "IMG_4369.jpg").isEmpty)
     }
 
     @Test("Quick Look close handling is scoped to the configured panel")
@@ -688,7 +742,7 @@ struct OwnerCoreTests {
         #expect(unavailable.isReadOnly)
         #expect(!unavailable.proposalAvailable)
         #expect(unavailable.proposedReference.isEmpty)
-        #expect(unavailable.message.contains("not configured"))
+        #expect(unavailable.message.contains("No after image yet"))
 
         let proposal = VisualRepairProposal(
             id: "proposal-1",
@@ -716,7 +770,7 @@ struct OwnerCoreTests {
         #expect(comparison.isReadOnly)
         #expect(!comparison.proposalAvailable)
         #expect(comparison.proposedReference.isEmpty)
-        #expect(comparison.message.contains("not configured"))
+        #expect(comparison.message.contains("No after image yet"))
     }
 
     @Test("Visual comparison accepts SHA-bound local synthetic artifacts")
@@ -1748,7 +1802,18 @@ struct OwnerCoreTests {
 
     @Test("Generated endpoints and examples match the published contract")
     func generatedContractAndExamples() throws {
-        #expect(OwnerContract.openAPIVersion == "1.2.0")
+        #expect(OwnerContract.openAPIVersion == "1.5.0")
+        #expect(OwnerContract.endpoints[.getPublicCatalogAuthority]
+            == .init(method: "GET", path: "/public-catalog/authority"))
+        #expect(OwnerContract.endpoints[.transitionPublicCatalogAuthority]
+            == .init(method: "POST", path: "/public-catalog/authority"))
+        #expect(OwnerContract.endpoints[.reserveCampaignVideo]
+            == .init(method: "POST", path: "/campaign-videos/{slug}"))
+        #expect(OwnerContract.endpoints[.getCampaignVideo]
+            == .init(method: "GET", path: "/campaign-videos/{slug}"))
+        #expect(OwnerContract.endpoints[.uploadCampaignVideo]
+            == .init(method: "PUT", path: "/campaign-videos/{slug}/content"))
+        #expect(OwnerContract.endpoints[.verifyPublicPreviews]?.path == "/lifecycle/public-previews/verify")
         #expect(OwnerContract.endpoints[.createAction]?.method == "POST")
         #expect(OwnerContract.endpoints[.listActions]?.path == "/actions")
         #expect(OwnerContract.endpoints[.createOwnerTokens]?.path == "/auth/tokens")
@@ -1838,6 +1903,56 @@ struct OwnerCoreTests {
         #expect(selection.selectedIDs == ["c"])
     }
 
+    @Test("Filtered collections always retain or establish one visible selection")
+    func filteredCollectionsKeepSelection() {
+        var selection = OwnerSelectionModel(
+            orderedIDs: ["a", "b", "c", "d"],
+            selectedIDs: ["b", "c"],
+            anchorID: "b",
+            focusedID: "b"
+        )
+
+        let retained = selection.replaceItemsEnsuringSelection(["a", "c", "d"])
+        #expect(retained == "c")
+        #expect(selection.selectedIDs == ["c"])
+        #expect(selection.anchorID == "c")
+        #expect(selection.focusedID == "c")
+
+        let successor = selection.replaceItemsEnsuringSelection(["a", "d"])
+        #expect(successor == "d")
+        #expect(selection.selectedIDs == ["d"])
+
+        var fresh = OwnerSelectionModel<String>(orderedIDs: ["x", "y"])
+        #expect(fresh.replaceItemsEnsuringSelection(["x", "y"]) == "x")
+        #expect(fresh.selectedIDs == ["x"])
+
+        #expect(fresh.replaceItemsEnsuringSelection([]) == nil)
+        #expect(fresh.selectedIDs.isEmpty)
+        #expect(fresh.focusedID == nil)
+    }
+
+    @Test("Select All preserves the current focus and anchor")
+    func selectAllPreservesFocus() {
+        var selection = OwnerSelectionModel(
+            orderedIDs: ["a", "b", "c"],
+            selectedIDs: ["b"],
+            anchorID: "b",
+            focusedID: "b"
+        )
+
+        selection.selectAll()
+
+        #expect(selection.selectedIDs == ["a", "b", "c"])
+        #expect(selection.anchorID == "b")
+        #expect(selection.focusedID == "b")
+
+        var fresh = OwnerSelectionModel<String>(orderedIDs: ["x", "y"])
+        fresh.selectAll()
+        #expect(fresh.selectedIDs == ["x", "y"])
+        #expect(fresh.anchorID == "x")
+        #expect(fresh.focusedID == "x")
+    }
+
     @Test("Culling grid keeps 84-point cards and adapts column count")
     func cullingGridLayout() {
         #expect(CullingGridLayout.maximumColumnsThatFit(width: 83) == 1)
@@ -1855,6 +1970,30 @@ struct OwnerCoreTests {
                 + CullingGridLayout.spacing * Double(columns - 1)
             #expect(occupied <= width + 0.001)
         }
+    }
+
+    @Test("Culling grid stays inside the resized viewport")
+    func cullingGridResizedViewport() {
+        let wide = CullingGridLayout.viewport(width: 552, requestedColumns: 5)
+        #expect(wide.columns == 5)
+        #expect(wide.contentWidth == 540)
+        #expect(abs(wide.occupiedViewportWidth - wide.width) < 0.001)
+
+        let narrow = CullingGridLayout.viewport(width: 312, requestedColumns: 5)
+        #expect(narrow.columns == 3)
+        #expect(narrow.contentWidth == 300)
+        #expect(abs(narrow.occupiedViewportWidth - narrow.width) < 0.001)
+
+        let smallerThanOnePreferredCard = CullingGridLayout.viewport(
+            width: 72,
+            requestedColumns: 5
+        )
+        #expect(smallerThanOnePreferredCard.columns == 1)
+        #expect(smallerThanOnePreferredCard.columnWidth == 60)
+        #expect(
+            smallerThanOnePreferredCard.occupiedViewportWidth
+                <= smallerThanOnePreferredCard.width
+        )
     }
 
     @Test("Ten-item culling rehearsal preserves scope and composes filters")
@@ -1891,6 +2030,60 @@ struct OwnerCoreTests {
         #expect(result.summary.picked == 2)
         #expect(result.summary.photos == 9)
         #expect(result.summary.videos == 1)
+    }
+
+    @Test("Culling date and megapixel filters use inclusive PBE-style boundaries")
+    func cullingDateAndMegapixelFilters() {
+        let candidates = [
+            CullingCandidate(
+                id: "elph",
+                filename: "ELPH.JPG",
+                mediaType: "photo",
+                capturedAt: "2014-06-02T09:37:04Z",
+                pixelWidth: 2_048,
+                pixelHeight: 1_536
+            ),
+            CullingCandidate(
+                id: "large",
+                filename: "LARGE.JPG",
+                mediaType: "photo",
+                capturedAt: "2015-12-31T23:59:59Z",
+                pixelWidth: 6_000,
+                pixelHeight: 4_000
+            ),
+            CullingCandidate(
+                id: "unknown",
+                filename: "UNKNOWN.JPG",
+                mediaType: "photo"
+            ),
+        ]
+
+        let year = CullingWorkspace.evaluate(
+            candidates,
+            query: CullingQuery(dateFrom: "2014", dateTo: "2014")
+        )
+        #expect(year.items.map(\.id) == ["elph"])
+
+        let exactDisplayedMP = CullingWorkspace.evaluate(
+            candidates,
+            query: CullingQuery(
+                megapixelComparison: .equal,
+                megapixelValue: 3.1
+            )
+        )
+        #expect(exactDisplayedMP.items.map(\.id) == ["elph"])
+
+        let large = CullingWorkspace.evaluate(
+            candidates,
+            query: CullingQuery(
+                dateFrom: "2015-12-31",
+                dateTo: "2015-12-31",
+                megapixelComparison: .atLeast,
+                megapixelValue: 24
+            )
+        )
+        #expect(large.items.map(\.id) == ["large"])
+        #expect(CullingWorkspace.displayedMegapixels(pixelWidth: 2_048, pixelHeight: 1_536) == 3.1)
     }
 
     @Test("Culling search matches the exact asset identity used by workflow handoffs")
@@ -2260,6 +2453,54 @@ struct OwnerCoreTests {
         #expect(request.value(forHTTPHeaderField: "Idempotency-Key") == "fixture-create-1234")
     }
 
+    @Test("Paid order refund requires the exact confirmation payload and stable request idempotency")
+    func paidOrderRefundRequestContract() async throws {
+        let transport = RecordingTransport(response: """
+        {
+          "refund": {
+            "orderId": "PBE-20260904-REFUND",
+            "amount": 1600,
+            "currency": "usd",
+            "paymentStatus": "paid",
+            "deliveryState": "delivery_failed",
+            "entitlementState": "unavailable",
+            "refundStatus": "succeeded",
+            "refundId": "re_refund",
+            "eligible": false,
+            "ineligibleReason": "This order is already fully refunded.",
+            "consequence": "No refund can be started while this order is in its current state.",
+            "updatedAt": "2026-09-04T20:00:00Z",
+            "failure": null
+          }
+        }
+        """)
+        let client = OwnerAPIClient(
+            baseURL: URL(string: "https://example.test/api/v1")!,
+            transport: transport
+        )
+        await client.setAccessToken("enrolled-device-session")
+
+        let refund = try await client.refundPaidOrder(
+            orderId: "PBE-20260904-REFUND",
+            confirmationOrderId: "PBE-20260904-REFUND",
+            reason: "Buyer requested cancellation before delivery."
+        )
+
+        #expect(refund.refundStatus == "succeeded")
+        let request = try #require(await transport.lastRequest())
+        #expect(request.url?.path == "/api/v1/orders/PBE-20260904-REFUND/refund")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer enrolled-device-session")
+        #expect(
+            request.value(forHTTPHeaderField: "Idempotency-Key")
+                == "photosbyelie-refund-request-PBE-20260904-REFUND"
+        )
+        let body = try #require(request.httpBody)
+        let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+        #expect(payload["confirmationOrderId"] == "PBE-20260904-REFUND")
+        #expect(payload["reason"] == "Buyer requested cancellation before delivery.")
+    }
+
     @Test("Inspects read-only Owner SQLite and backs up before migration")
     func databaseGateBackupAndMigration() throws {
         let root = FileManager.default.temporaryDirectory
@@ -2621,6 +2862,32 @@ struct OwnerCoreTests {
                 try JSONDecoder.ownerAPI.decode(Envelope.self, from: data)
             }
         }
+    }
+
+    @Test("New Photos jobs renew valid sessions before capability issuance", arguments: [2.0, 800.0])
+    func photosJobRenewsSession(remaining: TimeInterval) async throws {
+        let session = OwnerCredentialSession(vault: MemoryCredentialVault())
+        try await session.save(OwnerCredentialSet(
+            deviceId: "photos-job-device", deviceCredential: String(repeating: "d", count: 48),
+            accessToken: "old-access", accessExpiresAt: Date().addingTimeInterval(remaining)
+        ))
+        let transport = RoutingTransport(responses: [
+            "/api/v1/auth/tokens": """
+            {"tokenType":"Bearer","accessToken":"fresh-access","expiresIn":900,
+             "accessExpiresAt":"2099-01-01T00:15:00Z"}
+            """
+        ])
+        let service = OwnerAuthenticationService(api: OwnerAPIClient(
+            baseURL: URL(string: "https://example.test/api/v1")!, transport: transport
+        ), session: session)
+        #expect(await service.currentSnapshot().phase == .authenticated)
+        #expect(await transport.requests().isEmpty)
+        let fresh = await service.preparePhotosJobSession()
+        #expect(fresh.phase == .authenticated)
+        #expect(fresh.accessExpiresAt == Date(timeIntervalSince1970: 4_070_909_700))
+        #expect(try await session.load()?.accessToken == "fresh-access")
+        _ = await service.currentSnapshot()
+        #expect(await transport.requests().count == 1)
     }
 
     @Test("Launch bootstrap re-authenticates the Keychain device credential")
@@ -3461,7 +3728,11 @@ struct OwnerCoreTests {
             search: "Madrid",
             mediaTypes: ["photo"],
             ratings: [4],
-            colors: ["green"]
+            colors: ["green"],
+            dateFrom: "2026-07",
+            dateTo: "2026-07-31",
+            megapixelComparison: .atLeast,
+            megapixelValue: 24
         )
 
         #expect(window.fixtureID == "fixture-expo")
@@ -3488,6 +3759,10 @@ struct OwnerCoreTests {
         )
         #expect(manifest?["limit"]?.intValue == 200)
         #expect(manifest?["search"]?.stringValue == "Madrid")
+        #expect(manifest?["dateFrom"]?.stringValue == "2026-07")
+        #expect(manifest?["dateTo"]?.stringValue == "2026-07-31")
+        #expect(manifest?["megapixelComparison"]?.stringValue == "gte")
+        #expect(manifest?["megapixelValue"]?.intValue == 24)
     }
 
     @Test("Native Photos reconciliation uses the enrolled connector and signed full index action")
@@ -4905,6 +5180,85 @@ struct OwnerCoreTests {
         #expect(requests[1].payload["manifest"]?.objectValue?["mode"]?.stringValue == "fixture-upload-run-adoption-plan")
     }
 
+    @Test("Catalog recovery plans read-only receipts and starts one bounded no-upload run")
+    func nativeCatalogRecoveryUsesBoundedOwnerActions() async throws {
+        let planAction = OwnerAction(
+            id: "owner-action-catalog-recovery-plan",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: [
+                "catalogRecoveryPlan": [
+                    "fixtureId": "fixture-expo",
+                    "candidateCount": 397,
+                    "recoverableCount": 397,
+                    "blockedCount": 0,
+                    "retryableFailureCount": 0,
+                    "batchLimit": 50,
+                ],
+            ]
+        )
+        let runAction = OwnerAction(
+            id: "owner-action-catalog-recovery-run",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: [
+                "uploadRun": [
+                    "runId": "catrec-test",
+                    "status": "queued",
+                    "count": 50,
+                    "remaining": 50,
+                    "concurrency": 4,
+                    "catalogRecovery": true,
+                    "items": [],
+                ],
+            ]
+        )
+        let api = ScriptedOwnerActionAPI(completed: [planAction, runAction])
+        let service = FixtureDeliveryService(runner: OwnerActionRunner(
+            api: api,
+            waker: UnavailableWaker(),
+            pollInterval: .milliseconds(1),
+            timeout: .seconds(1)
+        ))
+
+        let plan = try await service.nativeCatalogRecoveryPlan(
+            fixtureID: "fixture-expo"
+        )
+        #expect(plan.recoverableCount == 397)
+        #expect(plan.blockedCount == 0)
+        #expect(plan.batchLimit == 50)
+        let run = try await service.startNativeCatalogRecovery(
+            fixtureID: "fixture-expo",
+            limit: 500,
+            concurrency: 99
+        )
+        #expect(run.runID == "catrec-test")
+        #expect(run.requested == 50)
+
+        let requests = await api.requests()
+        let planManifest = requests[0].payload["manifest"]?.objectValue
+        #expect(planManifest?["mode"]?.stringValue == "asset-catalog-recovery-plan")
+        let runManifest = requests[1].payload["manifest"]?.objectValue
+        #expect(runManifest?["mode"]?.stringValue == "asset-catalog-recovery-run-start")
+        #expect(runManifest?["limit"]?.intValue == 50)
+        #expect(runManifest?["concurrency"]?.intValue == 8)
+    }
+
+    @Test("Catalog recovery UI names its exact count and no-upload stages")
+    @MainActor
+    func catalogRecoveryLabelsStayDistinctFromUploads() {
+        #expect(
+            UploadView.catalogRecoveryConfirmationTitle(count: 397)
+                == "Recover 397 catalog entries from existing R2 receipts?"
+        )
+        #expect(UploadView.catalogRecoveryStageLabel(.needsUpload) == "Queued")
+        #expect(UploadView.catalogRecoveryStageLabel(.uploading) == "Verifying R2")
+        #expect(UploadView.catalogRecoveryStageLabel(.publishing) == "Rebuilding Catalog")
+        #expect(UploadView.catalogRecoveryStageLabel(.live) == "Catalog Recovered")
+    }
+
     @Test("Native upload publishes verified assets and exposes reconciliation progress")
     func nativeUploadAndR2Safety() async throws {
         let eligibility = OwnerAction(
@@ -4984,6 +5338,27 @@ struct OwnerCoreTests {
                 ],
             ]
         )
+        let catalogDeployment = OwnerAction(
+            id: "owner-action-catalog-deploy",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: [
+                "catalogDeployment": .object([
+                    "state": .string("verified"),
+                    "pushed": .bool(true),
+                    "commitSha": .string("abc123"),
+                    "deploymentId": .string("catalog-deploy-1"),
+                    "projectionRevision": .number(42),
+                    "projectionSha256": .string(String(repeating: "a", count: 64)),
+                    "remoteSha256": .string(String(repeating: "a", count: 64)),
+                    "mediaCount": .number(3_804),
+                    "publicUrl": .string("https://photos-by-elie.com/assets/catalog/photosbyelie.sqlite"),
+                    "verifiedAt": .string("2026-08-31T18:00:00Z"),
+                    "attempts": .number(3),
+                ]),
+            ]
+        )
         let reconciliation = OwnerAction(
             id: "owner-action-r2-plan",
             actionKind: "sidecar-culling-review",
@@ -5033,7 +5408,8 @@ struct OwnerCoreTests {
                 ],
             ]
         )
-        let api = ScriptedOwnerActionAPI(completed: [eligibility, started, status, reconciliation, photosSync])
+        let execution = OwnerAction(id: "owner-action-upload-execution", actionKind: "sidecar-culling-review", target: "max", state: .completed)
+        let api = ScriptedOwnerActionAPI(completed: [eligibility, started, execution, status, catalogDeployment, reconciliation, photosSync])
         let service = FixtureDeliveryService(runner: OwnerActionRunner(
             api: api,
             waker: UnavailableWaker(),
@@ -5047,7 +5423,8 @@ struct OwnerCoreTests {
         #expect(plan.needsReviewCount == 3)
         #expect(plan.approvedOnlyCount == 0)
         #expect(plan.publishingCount == 0)
-        #expect(plan.fullResolutionUploadedCount == 0)
+        #expect(plan.fullResolutionUploadedCount == 7) // Legacy counts lack fresh public-access evidence.
+        #expect(plan.liveOnWebsiteCount == 0)
         #expect(plan.failedHealthCount == 0)
         #expect(plan.items[0].photoLibraryIdentifier == "photos-asset-1")
         #expect(plan.items[0].workflowStage == .needsUpload)
@@ -5068,6 +5445,11 @@ struct OwnerCoreTests {
         #expect(completed.items[1].errorText == "network")
         #expect(completed.items[0].workflowStage == .fullResolutionUploaded)
         #expect(completed.items[1].workflowStage == .needsUpload)
+        let deployment = try await service.deployPublicCatalog()
+        #expect(deployment.isVerified)
+        #expect(deployment.projectionRevision == 42)
+        #expect(deployment.mediaCount == 3_804)
+        #expect(deployment.attempts == 3)
         let safety = try await service.r2Reconciliation()
         #expect(safety.protected == 1)
         #expect(safety.eligibleDelete == 1)
@@ -5084,10 +5466,13 @@ struct OwnerCoreTests {
         #expect(requests[0].payload["manifest"]?.objectValue?["mode"]?.stringValue == "asset-upload-plan")
         #expect(requests[0].payload["manifest"]?.objectValue?["fixtureId"]?.stringValue == "fixture-expo")
         #expect(requests[1].payload["manifest"]?.objectValue?["mode"]?.stringValue == "asset-upload-run-start")
-        #expect(requests[2].payload["manifest"]?.objectValue?["mode"]?.stringValue == "asset-upload-run-status")
-        #expect(requests[3].payload["manifest"]?.objectValue?["mode"]?.stringValue == "r2-reconciliation-plan")
-        #expect(requests[4].payload["manifest"]?.objectValue?["mode"]?.stringValue == "photos-sync-run")
-        #expect(requests[4].payload["manifest"]?.objectValue?["limit"]?.intValue == 25)
+        #expect(requests[1].payload["manifest"]?.objectValue?["prepareOnly"]?.boolValue == true)
+        #expect(requests[2].payload["manifest"]?.objectValue?["runId"]?.stringValue == "uplrun-1")
+        #expect(requests[3].payload["manifest"]?.objectValue?["mode"]?.stringValue == "asset-upload-run-status")
+        #expect(requests[4].payload["manifest"]?.objectValue?["mode"]?.stringValue == "public-catalog-deploy")
+        #expect(requests[5].payload["manifest"]?.objectValue?["mode"]?.stringValue == "r2-reconciliation-plan")
+        #expect(requests[6].payload["manifest"]?.objectValue?["mode"]?.stringValue == "photos-sync-run")
+        #expect(requests[6].payload["manifest"]?.objectValue?["limit"]?.intValue == 25)
     }
 
     @Test("Native long-running publication operations expose checkpointed cancellation")
@@ -5167,6 +5552,123 @@ struct OwnerCoreTests {
             "r2-reconciliation-run-status",
             "r2-reconciliation-run-cancel",
         ])
+    }
+
+    @Test("R2 recovery surfaces an interrupted durable run without starting storage work")
+    func r2RecoveryContract() async throws {
+        let response = OwnerAction(
+            id: "r2-recover",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: ["reconciliationRecovery": [
+                "activeCount": 0,
+                "recoveredCancelledCount": 1,
+                "recoveredFailedCount": 0,
+                "latestRun": [
+                    "runId": "r2rec-stopped",
+                    "mode": "plan",
+                    "status": "cancelled",
+                    "stage": "Recovered stopped run",
+                    "requested": 8_671,
+                    "scanned": 0,
+                    "remaining": 8_671,
+                    "cancelRequested": true,
+                    "actions": [],
+                ],
+            ]]
+        )
+        let api = ScriptedOwnerActionAPI(completed: [response])
+        let service = FixtureDeliveryService(runner: OwnerActionRunner(
+            api: api,
+            waker: UnavailableWaker(),
+            pollInterval: .milliseconds(1),
+            timeout: .seconds(1)
+        ))
+
+        let recovery = try await service.recoverR2ReconciliationRuns()
+        #expect(recovery.activeCount == 0)
+        #expect(recovery.recoveredCancelledCount == 1)
+        #expect(recovery.recoveredFailedCount == 0)
+        #expect(recovery.latestRun?.status == "cancelled")
+        #expect(recovery.latestRun?.scanned == 0)
+        #expect(recovery.latestRun?.remaining == 8_671)
+
+        let requests = await api.requests()
+        #expect(requests.count == 1)
+        #expect(
+            requests[0].payload["manifest"]?.objectValue?["mode"]?.stringValue
+                == "r2-reconciliation-run-recover"
+        )
+    }
+
+    @Test("Native upload retry reuses the exact failed run and surfaces its durable error")
+    func nativeUploadRetryContract() async throws {
+        let recovery = OwnerAction(
+            id: "upload-recover",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: ["uploadRecovery": [
+                "completedZeroCount": 1,
+                "failedReceiptCount": 1,
+                "needsReviewCount": 0,
+                "latestFailedRun": [
+                    "runId": "uplrun-locked",
+                    "status": "failed",
+                    "requested": 50,
+                    "processed": 0,
+                    "remaining": 50,
+                    "lastError": "database is locked",
+                ],
+            ]]
+        )
+        let response = OwnerAction(
+            id: "upload-resume",
+            actionKind: "sidecar-culling-review",
+            target: "max",
+            state: .completed,
+            result: ["uploadRun": [
+                "runId": "uplrun-locked",
+                "status": "running",
+                "requested": 50,
+                "processed": 0,
+                "remaining": 50,
+                "lastError": "database is locked",
+            ]]
+        )
+        let api = ScriptedOwnerActionAPI(completed: [recovery, response, response])
+        let service = FixtureDeliveryService(runner: OwnerActionRunner(
+            api: api,
+            waker: UnavailableWaker(),
+            pollInterval: .milliseconds(1),
+            timeout: .seconds(1)
+        ))
+
+        let recovered = try await service.recoverNativeUploadRuns()
+        let run = try await service.resumeNativeUpload(runID: "uplrun-locked")
+
+        #expect(recovered.completedZeroCount == 1)
+        #expect(recovered.failedReceiptCount == 1)
+        #expect(recovered.latestFailedRun?.runID == "uplrun-locked")
+        #expect(recovered.latestFailedRun?.lastError == "database is locked")
+        #expect(run.runID == "uplrun-locked")
+        #expect(run.status == "running")
+        #expect(run.lastError == "database is locked")
+        let requests = await api.requests()
+        #expect(requests.count == 3)
+        #expect(
+            requests[0].payload["manifest"]?.objectValue?["mode"]?.stringValue
+                == "asset-upload-run-recover"
+        )
+        #expect(
+            requests[1].payload["manifest"]?.objectValue?["mode"]?.stringValue
+                == "asset-upload-run-resume"
+        )
+        #expect(
+            requests[1].payload["manifest"]?.objectValue?["runId"]?.stringValue
+                == "uplrun-locked"
+        )
     }
 
     @Test("Review AI requests update the loaded editorial summary")
@@ -5793,6 +6295,24 @@ struct PBEOwnerHostContractTests {
                 pythonExecutable: pythonURL
             )
         }
+    }
+
+    @Test("On-demand Owner connector exit waits suspend instead of blocking app work")
+    func onDemandOwnerConnectorExitWaitIsAsynchronous() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 0.15; exit 7"]
+        process.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+        process.standardError = FileHandle(forWritingAtPath: "/dev/null")
+
+        let appWork = Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(20))
+            return "responsive"
+        }
+        async let terminationStatus = OnDemandOwnerActionWaker.runAndAwaitTermination(process)
+
+        #expect(try await appWork.value == "responsive")
+        #expect(try await terminationStatus == 7)
     }
 
     private func makeWritable(_ root: URL) {
@@ -6474,6 +6994,7 @@ private actor ScriptedOwnerActionAPI: OwnerActionServing {
         created.append(action)
         keys.append(idempotencyKey)
         let index = created.count - 1
+        guard completed.indices.contains(index) else { throw URLError(.badServerResponse) }
         let terminal = completed[index]
         return OwnerActionEnvelope(
             action: OwnerAction(

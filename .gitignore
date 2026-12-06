@@ -62,3 +62,7 @@ assets/owner-actions/title-keyword-review-queue/proposed-state.json
 
 # Local macOS helper bundle; regenerate helper apps instead of committing .app bundles.
 PhotosByElie Blacklist.app/
+
+# Internal/private manifests kept local-only on Max
+assets/private-delivery-manifest.json
+assets/real-estate/*/app-context.js

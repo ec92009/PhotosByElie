@@ -9,6 +9,20 @@ const CLIENTS = ["agnes", "corine", "elie"];
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT_RELATIVE_PATH = "worker/real-estate-contexts.generated.mjs";
 
+/**
+ * Locate a client Real Estate context locally, checking assets/real-estate first and
+ * falling back to the ignored tmp/real-estate-import staging directory.
+ */
+export const resolveRealEstateClientContextPath = (repoRoot, client) => {
+  const primaryPath = path.join(repoRoot, "assets", "real-estate", client, "app-context.js");
+  if (fs.existsSync(primaryPath)) return primaryPath;
+  const fallbackPath = path.join(repoRoot, "tmp", "real-estate-import", client, "app-context.js");
+  if (fs.existsSync(fallbackPath)) return fallbackPath;
+  throw new Error(
+    `Missing Real Estate app-context.js for client "${client}". Checked ${primaryPath} and ${fallbackPath}.`,
+  );
+};
+
 export const loadRealEstateClientContext = (sourcePath, client) => {
   const source = fs.readFileSync(sourcePath, "utf8");
   const scriptUrl = `https://photos-by-elie.com/assets/real-estate/${client}/app-context.js`;
@@ -48,7 +62,7 @@ export const buildRealEstateWorkerContexts = (repoRoot = DEFAULT_REPO_ROOT) => {
   const mediaIds = new Set();
 
   for (const client of CLIENTS) {
-    const sourcePath = path.join(resolvedRoot, "assets", "real-estate", client, "app-context.js");
+    const sourcePath = resolveRealEstateClientContextPath(resolvedRoot, client);
     const payload = loadRealEstateClientContext(sourcePath, client);
     for (const photo of [...(payload.photos || []), ...(payload.gallery?.photos || [])]) {
       const id = String(photo?.id || "").trim();

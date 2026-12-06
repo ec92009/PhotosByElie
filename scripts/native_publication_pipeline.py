@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Versioned Photos sync, immediate publication, and guarded R2 reconciliation."""
+"""Versioned Photos sync, verified media upload, and guarded R2 reconciliation."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 import uuid
 
+from fixture_editions import enabled as editions_enabled
 from fixture_pipeline import connect, editorial_version_hash, now_iso, record_delivery_receipt
 from fixture_policy import (
     effective_fixture_policy,
@@ -20,6 +21,7 @@ from fixture_policy import (
 from native_catalog_promotion import (
     catalog_candidate,
     promote_verified_asset,
+    promote_verified_assets_batch,
     record_catalog_pending,
     retired_storefront_media_types,
 )
@@ -36,6 +38,7 @@ MANAGED_EXACT = {"PBE:Approved", "PBE:Tombstone", "PBE-Approved"}
 PUBLICATION_BATCH_LIMIT = 50
 DEFAULT_UPLOAD_CONCURRENCY = 4
 QUARANTINE_DAYS = 30
+R2_RECONCILIATION_START_GRACE_SECONDS = 30
 
 
 def _json(value: Any) -> str:
@@ -157,6 +160,9 @@ def upload_eligibility_plan(
         else "ORDER BY delivery.updated_at, decision.asset_id"
     )
     with connect(repo_root) as conn:
+        if editions_enabled(conn):
+            from fixture_edition_uploads import upload_plan
+            return upload_plan(repo_root, conn, clean_fixture_id, offset=safe_offset, limit=safe_limit, order=clean_order)
         retired_media_types = retired_storefront_media_types(repo_root)
         retired_media_filter = ""
         retired_media_params: dict[str, str] = {}
@@ -236,6 +242,9 @@ def upload_eligibility_plan(
                         AND catalog.state = 'live'
                         AND length(trim(COALESCE(catalog.catalog_sha256, ''))) = 64
                         AND trim(COALESCE(catalog.verified_at, '')) <> ''
+                        AND EXISTS (SELECT 1 FROM public_access_current access
+                          WHERE access.asset_id=decision.asset_id AND access.fixture_id=decision.fixture_id
+                            AND access.source_version_hash=catalog.source_version_hash)
                         {retired_media_filter}
                        THEN 1 ELSE 0 END)
                 AS live_on_website_count
@@ -335,6 +344,8 @@ def upload_eligibility_plan(
                 }
                 for row in rows
             ]
+        from public_access_verification import current_counts
+        access_counts = current_counts(conn, clean_fixture_id)
     needs_upload_count = int(summary["needs_upload_count"] or 0) if cloud_allowed else 0
     return {
         "ok": True,
@@ -352,6 +363,8 @@ def upload_eligibility_plan(
         "deploymentPendingCount": int(summary["deployment_pending_count"] or 0),
         "deploymentFailedCount": int(summary["deployment_failed_count"] or 0),
         "liveOnWebsiteCount": int(summary["live_on_website_count"] or 0),
+        "publicAccessExpiresAt": access_counts['publicAccessExpiresAt'],
+        "catalogDeployedCount": access_counts['catalogDeployedCount'],
         # Compatibility alias. It is deliberately verified website visibility,
         # never the local media-upload state that the old counter exposed.
         "liveCount": int(summary["live_on_website_count"] or 0),
@@ -703,7 +716,10 @@ def publish_verified_asset(
     asset_id: str,
     upload_results: Iterable[dict[str, Any]],
     *,
+    fixture_id: str | None = None,
+    revision_hash: str | None = None,
     collection_resolver: Callable[[str], dict[str, Any]] | None = None,
+    promote_catalog: bool = True,
 ) -> dict[str, Any]:
     """Atomically make one verified object set live in every effective fixture."""
     results = _verified_results(upload_results)
@@ -732,11 +748,15 @@ def publish_verified_asset(
                 "publicCatalog": {"state": "not-applicable", "reason": "retired_media_type"},
                 "reason": "retired_media_type",
             }
+        scoped = editions_enabled(conn)
+        if scoped:
+            from fixture_edition_uploads import validate_upload
+            edition = validate_upload(conn,fixture_id,asset_id,revision_hash)
         editorial = conn.execute(
             "SELECT editorial_state FROM asset_editorial_state WHERE asset_id = ?",
             (asset_id,),
         ).fetchone()
-        if not editorial or editorial["editorial_state"] != "approved":
+        if not scoped and (not editorial or editorial["editorial_state"] != "approved"):
             raise ValueError("only globally approved assets can be published")
         if conn.execute(
             """
@@ -754,40 +774,60 @@ def publish_verified_asset(
             (asset_id,),
         ).fetchone():
             raise ValueError("Waste Basket assets cannot be published")
-        source = conn.execute(
-            """
-            SELECT * FROM asset_source_versions
-            WHERE asset_id = ? AND source_exists = 1
-            ORDER BY
-              CASE state WHEN 'candidate' THEN 0 WHEN 'approved' THEN 1
-                WHEN 'live' THEN 2 ELSE 3 END,
-              created_at DESC
-            LIMIT 1
-            """,
-            (asset_id,),
-        ).fetchone()
-        if source:
-            version_hash = str(source["version_id"])
+        if scoped:
+            version_hash = revision_hash
+            fixture_ids = [fixture_id]
         else:
-            sync = conn.execute(
-                "SELECT metadata_fingerprint, rendered_fingerprint FROM asset_sync_state WHERE asset_id = ?",
+            delivery = conn.execute(
+                "SELECT source_version_hash FROM asset_delivery_state WHERE asset_id = ?",
                 (asset_id,),
             ).fetchone()
-            metadata_sha256 = (
-                str(sync["metadata_fingerprint"] or "")
-                if sync
-                else editorial_version_hash(conn, asset_id)
-            )
-            rendered_sha256 = str(sync["rendered_fingerprint"] or "") if sync else ""
-            version_hash = _upsert_source_version(
-                conn,
-                asset_id,
-                metadata_sha256,
-                rendered_sha256,
-                "approved",
-                timestamp,
-            )
-        fixture_ids = _effective_fixture_ids(conn, asset_id)
+            approved_version_id = str(delivery["source_version_hash"] or "") if delivery else ""
+            source = None
+            if approved_version_id:
+                source = conn.execute(
+                    """
+                    SELECT * FROM asset_source_versions
+                    WHERE asset_id = ? AND version_id = ? AND source_exists = 1
+                      AND state IN ('approved', 'live')
+                    LIMIT 1
+                    """,
+                    (asset_id, approved_version_id),
+                ).fetchone()
+                if source is None:
+                    raise ValueError("the exact Review-approved source version is unavailable")
+            else:
+                source = conn.execute(
+                    """
+                    SELECT * FROM asset_source_versions
+                    WHERE asset_id = ? AND source_exists = 1 AND state IN ('approved', 'live')
+                    ORDER BY created_at DESC, version_id DESC
+                    LIMIT 1
+                    """,
+                    (asset_id,),
+                ).fetchone()
+            if source:
+                version_hash = str(source["version_id"])
+            else:
+                sync = conn.execute(
+                    "SELECT metadata_fingerprint, rendered_fingerprint FROM asset_sync_state WHERE asset_id = ?",
+                    (asset_id,),
+                ).fetchone()
+                metadata_sha256 = (
+                    str(sync["metadata_fingerprint"] or "")
+                    if sync
+                    else editorial_version_hash(conn, asset_id)
+                )
+                rendered_sha256 = str(sync["rendered_fingerprint"] or "") if sync else ""
+                version_hash = _upsert_source_version(
+                    conn,
+                    asset_id,
+                    metadata_sha256,
+                    rendered_sha256,
+                    "approved",
+                    timestamp,
+                )
+            fixture_ids = _effective_fixture_ids(conn, asset_id)
         fixture_policies = {
             fixture_id: effective_fixture_policy(
                 repo_root,
@@ -804,6 +844,21 @@ def publish_verified_asset(
             ]
             for fixture_id, policy in fixture_policies.items()
         }
+        receipt_version_hash = ""
+        effective_version_hash = version_hash
+        if scoped:
+            from fixture_edition_uploads import object_keys, reusable_expo_same_source_receipts
+            asset = dict(conn.execute('SELECT * FROM sidecar_assets WHERE asset_id=?',(asset_id,)).fetchone())
+            expected = {(k['bucket'],k['key']) for k in object_keys(asset,fixture_id,revision_hash,fixture_policies[fixture_id])}
+            received = {(r['bucket'],r['key']) for r in results}
+            if expected != received:
+                reusable = reusable_expo_same_source_receipts(conn, fixture_id, asset_id, revision_hash, fixture_policies[fixture_id])
+                reusable_keys = {(k['bucket'], k['key']) for k in reusable['receipts']} if reusable else set()
+                if reusable and reusable_keys == received:
+                    receipt_version_hash = str(reusable['receiptVersionHash'])
+                    effective_version_hash = receipt_version_hash
+                else:
+                    raise ValueError("Uploaded receipts do not match this fixture edition's exact destinations.")
         publishable_fixture_ids = [
             fixture_id
             for fixture_id in fixture_ids
@@ -847,12 +902,13 @@ def publish_verified_asset(
                 ),
             )
         conn.execute(
-            """
+            f"""
             UPDATE asset_publications
             SET state = 'superseded', withdrawn_at = ?, updated_at = ?
             WHERE asset_id = ? AND state = 'live'
+              {"AND fixture_id=?" if scoped else ""}
             """,
-            (timestamp, timestamp, asset_id),
+            (timestamp,timestamp,asset_id,fixture_id) if scoped else (timestamp,timestamp,asset_id),
         )
         for fixture_id in publishable_fixture_ids:
             conn.execute(
@@ -864,7 +920,7 @@ def publish_verified_asset(
                 ON CONFLICT(asset_id, fixture_id, source_version_hash) DO UPDATE SET
                   state = 'live', withdrawn_at = NULL, updated_at = excluded.updated_at
                 """,
-                (asset_id, fixture_id, version_hash, timestamp, timestamp),
+                (asset_id, fixture_id, effective_version_hash, timestamp, timestamp),
             )
             for result in fixture_results[fixture_id]:
                 record_delivery_receipt(
@@ -872,7 +928,7 @@ def publish_verified_asset(
                     fixture_id=fixture_id,
                     asset_id=asset_id,
                     destination="r2",
-                    version_hash=version_hash,
+                    version_hash=effective_version_hash,
                     status="verified",
                     object_key=str(result["key"]),
                     checksum_sha256=str(result["checksumSha256"]),
@@ -889,32 +945,41 @@ def publish_verified_asset(
                     },
                     conn=conn,
                 )
-        conn.execute(
-            """
-            UPDATE asset_source_versions
-            SET state = 'superseded', superseded_at = ?
-            WHERE asset_id = ? AND state = 'live' AND version_id != ?
-            """,
-            (timestamp, asset_id, version_hash),
-        )
-        conn.execute(
-            """
-            UPDATE asset_source_versions
-            SET state = 'live', source_exists = 1, live_at = ?,
-                superseded_at = NULL
-            WHERE version_id = ?
-            """,
-            (timestamp, version_hash),
-        )
-        conn.execute(
-            """
-            UPDATE asset_delivery_state
-            SET delivery_state = 'live', source_version_hash = ?,
-                last_error = '', updated_at = ?
-            WHERE asset_id = ?
-            """,
-            (version_hash, timestamp, asset_id),
-        )
+        if scoped:
+            conn.execute("""UPDATE fixture_edition_delivery SET delivery_state='live',receipt_version_hash=?,last_error='',updated_at=?
+                WHERE fixture_id=? AND asset_id=? AND revision_hash=?""",(receipt_version_hash,timestamp,fixture_id,asset_id,revision_hash))
+            if receipt_version_hash and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_publication_items'").fetchone():
+                conn.execute("""UPDATE public_publication_items SET input_json='',updated_at=?
+                    WHERE asset_id=? AND source_version_hash=? AND envelope_json='' AND registration_json=''
+                      AND run_id IN (SELECT run_id FROM public_publication_runs WHERE fixture_id=?)""",
+                    (timestamp, asset_id, revision_hash, fixture_id))
+        else:
+            conn.execute(
+                """
+                UPDATE asset_source_versions
+                SET state = 'superseded', superseded_at = ?
+                WHERE asset_id = ? AND state = 'live' AND version_id != ?
+                """,
+                (timestamp, asset_id, version_hash),
+            )
+            conn.execute(
+                """
+                UPDATE asset_source_versions
+                SET state = 'live', source_exists = 1, live_at = ?,
+                    superseded_at = NULL
+                WHERE version_id = ?
+                """,
+                (timestamp, version_hash),
+            )
+            conn.execute(
+                """
+                UPDATE asset_delivery_state
+                SET delivery_state = 'live', source_version_hash = ?,
+                    last_error = '', updated_at = ?
+                WHERE asset_id = ?
+                """,
+                (version_hash, timestamp, asset_id),
+            )
         catalog_plan = catalog_candidate(
             repo_root,
             conn,
@@ -922,12 +987,13 @@ def publish_verified_asset(
             results,
             source_version_hash=version_hash,
             collection_resolver=collection_resolver,
+            **({"fixture_id": fixture_id} if scoped else {}),
         )
         if catalog_plan.get("eligible"):
             record_catalog_pending(
                 conn,
                 asset_id=asset_id,
-                source_version_hash=version_hash,
+                source_version_hash=effective_version_hash,
                 media_id=str(catalog_plan["mediaId"]),
                 timestamp=timestamp,
             )
@@ -937,18 +1003,29 @@ def publish_verified_asset(
         "reason": catalog_plan.get("reason", "not-eligible"),
         "error": catalog_plan.get("error", ""),
     }
-    if catalog_plan.get("eligible"):
+    if catalog_plan.get("eligible") and promote_catalog:
         catalog_result = promote_verified_asset(
             repo_root,
             asset_id,
             version_hash,
             results,
             collection_resolver=collection_resolver,
+            receipt_version_hash=effective_version_hash,
+            **({"fixture_id": fixture_id} if scoped else {}),
         )
+    elif catalog_plan.get("eligible"):
+        catalog_result = {
+            "state": "pending",
+            "mediaId": str(catalog_plan["mediaId"]),
+            "fixtureIds": catalog_plan["fixtureIds"],
+            "collection": catalog_plan["collection"],
+            "collectionResolution": catalog_plan.get("collectionResolution") or {},
+        }
     return {
         "ok": True,
         "assetId": asset_id,
         "sourceVersionHash": version_hash,
+        "receiptVersionHash": effective_version_hash,
         "fixtureIds": publishable_fixture_ids,
         "skippedFixtureIds": sorted(set(fixture_ids) - set(publishable_fixture_ids)),
         "fixturePolicies": fixture_policies,
@@ -959,6 +1036,8 @@ def publish_verified_asset(
         ],
         "catalogState": str(catalog_result.get("state") or "not-applicable"),
         "publicCatalog": catalog_result,
+        "catalogCandidate": catalog_plan if catalog_plan.get("eligible") else None,
+        "verifiedResults": results,
         "publishedAt": timestamp,
     }
 
@@ -967,6 +1046,7 @@ def create_upload_run(
     repo_root: Path,
     asset_ids: Iterable[str] = (),
     *,
+    fixture_id: str | None = None,
     limit: int = PUBLICATION_BATCH_LIMIT,
     concurrency: int = DEFAULT_UPLOAD_CONCURRENCY,
 ) -> dict[str, Any]:
@@ -976,6 +1056,9 @@ def create_upload_run(
     timestamp = now_iso()
     run_id = f"uplrun-{uuid.uuid4().hex[:16]}"
     with connect(repo_root) as conn:
+        if editions_enabled(conn):
+            from fixture_edition_uploads import create_run
+            return create_run(repo_root,conn,fixture_id,requested,safe_limit,safe_concurrency)
         retired_media_types = retired_storefront_media_types(repo_root)
         params: list[Any] = []
         requested_filter = ""
@@ -1040,14 +1123,16 @@ def create_upload_run(
             """
             INSERT INTO asset_upload_runs (
               run_id, status, requested_count, remaining_count, concurrency,
-              created_at, updated_at
-            ) VALUES (?, 'queued', ?, ?, ?, ?, ?)
+              completed_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
+                "queued" if selected else "completed",
                 len(selected),
                 len(selected),
                 safe_concurrency,
+                None if selected else timestamp,
                 timestamp,
                 timestamp,
             ),
@@ -1064,7 +1149,7 @@ def create_upload_run(
     return {
         "ok": True,
         "runId": run_id,
-        "status": "queued",
+        "status": "queued" if selected else "completed",
         "count": len(selected),
         "assetIds": selected,
         "limit": safe_limit,
@@ -1078,6 +1163,7 @@ def run_upload_batch(
     upload: Callable[[str], Iterable[dict[str, Any]]],
     *,
     progress: Callable[[dict[str, Any]], None] | None = None,
+    preserve_live_delivery_on_failure: bool = False,
 ) -> dict[str, Any]:
     """Upload one <=50 item run concurrently; publish verified items independently."""
     started_at = now_iso()
@@ -1098,15 +1184,20 @@ def run_upload_batch(
             )
             conn.commit()
             return upload_run_status(repo_root, run_id)
+        scoped = editions_enabled(conn)
+        fixture_id = str(run["fixture_id"]) if scoped else ""
+        if scoped and not fixture_id:
+            raise ValueError("This legacy upload run has no fixture edition. Start a new upload from the chosen fixture.")
         rows = conn.execute(
             """
-            SELECT asset_id FROM asset_upload_run_items
+            SELECT asset_id,source_version_hash FROM asset_upload_run_items
             WHERE run_id = ? AND status IN ('queued', 'uploading')
             ORDER BY asset_id
             """,
             (run_id,),
         ).fetchall()
         asset_ids = [str(row["asset_id"]) for row in rows]
+        revisions = {str(row["asset_id"]): str(row["source_version_hash"]) for row in rows}
         concurrency = int(run["concurrency"] or 1)
         conn.execute(
             "UPDATE asset_upload_runs SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ?",
@@ -1116,7 +1207,13 @@ def run_upload_batch(
 
     def worker(asset_id: str) -> tuple[str, dict[str, Any] | None, str]:
         try:
-            result = publish_verified_asset(repo_root, asset_id, upload(asset_id))
+            result = publish_verified_asset(
+                repo_root,
+                asset_id,
+                upload(asset_id),
+                promote_catalog=False,
+                **({"fixture_id": fixture_id, "revision_hash": revisions[asset_id]} if scoped else {}),
+            )
             return asset_id, result, ""
         except Exception as error:  # noqa: BLE001 - failures are isolated per asset.
             return asset_id, None, str(error)
@@ -1145,6 +1242,7 @@ def run_upload_batch(
 
     pending_ids = iter(asset_ids)
     futures: dict[Future[tuple[str, dict[str, Any] | None, str]], str] = {}
+    pending_promotions: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         while len(futures) < concurrency and not cancellation_requested():
             try:
@@ -1156,6 +1254,16 @@ def run_upload_batch(
             for future in completed:
                 futures.pop(future, None)
                 asset_id, result, error_text = future.result()
+                if result and result.get("published", True) and result.get("catalogCandidate"):
+                    pending_promotions[asset_id] = {
+                        "asset_id": asset_id,
+                        "source_version_hash": str(result.get("sourceVersionHash") or ""),
+                        "receipt_version_hash": str(
+                            result.get("receiptVersionHash") or result.get("sourceVersionHash") or ""
+                        ),
+                        "upload_results": result.get("verifiedResults") or [],
+                        "candidate": result["catalogCandidate"],
+                    }
                 timestamp = now_iso()
                 with connect(repo_root) as conn:
                     if not result:
@@ -1175,7 +1283,7 @@ def run_upload_batch(
                         """,
                         (
                             status,
-                            str(result.get("sourceVersionHash") or "") if result else "",
+                            str(result.get("sourceVersionHash") or "") if result else revisions[asset_id],
                             _json(result.get("objectKeys") or []) if result else _json([]),
                             error_text,
                             timestamp,
@@ -1184,12 +1292,27 @@ def run_upload_batch(
                             asset_id,
                         ),
                     )
-                    if error_text:
+                    if scoped:
+                        if error_text:
+                            conn.execute("""UPDATE fixture_edition_delivery SET last_error=?,updated_at=?,
+                                delivery_state=CASE WHEN delivery_state='live' THEN 'live' ELSE 'failed' END
+                                WHERE fixture_id=? AND asset_id=? AND revision_hash=?""",
+                                (error_text,timestamp,fixture_id,asset_id,revisions[asset_id]))
+                    elif error_text and not preserve_live_delivery_on_failure:
                         conn.execute(
                             """
                             UPDATE asset_delivery_state
                             SET delivery_state = 'failed', last_error = ?, updated_at = ?
                             WHERE asset_id = ?
+                            """,
+                            (error_text, timestamp, asset_id),
+                        )
+                    elif error_text:
+                        conn.execute(
+                            """
+                            UPDATE asset_delivery_state
+                            SET last_error = ?, updated_at = ?
+                            WHERE asset_id = ? AND delivery_state = 'live'
                             """,
                             (error_text, timestamp, asset_id),
                         )
@@ -1238,6 +1361,139 @@ def run_upload_batch(
                     submit(executor, futures, next(pending_ids))
                 except StopIteration:
                     break
+    with connect(repo_root) as conn:
+        from public_publication_state import get as get_public_run
+        is_public_run = get_public_run(conn, run_id) is not None
+        pre_summary = conn.execute(
+            "SELECT failed_count, remaining_count, cancel_requested FROM asset_upload_runs WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+        should_promote = (
+            not int(pre_summary["cancel_requested"] or 0)
+            and int(pre_summary["failed_count"] or 0) == 0
+            and int(pre_summary["remaining_count"] or 0) == 0
+            if is_public_run
+            else True
+        )
+        if should_promote and is_public_run and scoped:
+            # Include any items verified in an earlier interrupted attempt of
+            # this same run whose catalog projection is still pending/failed.
+            from fixture_edition_uploads import recovery_receipts
+            prior_rows = conn.execute(
+                """
+                SELECT item.asset_id, item.source_version_hash,
+                       COALESCE(NULLIF(ed.receipt_version_hash, ''), item.source_version_hash) AS receipt_version_hash
+                FROM asset_upload_run_items AS item
+                LEFT JOIN fixture_edition_delivery AS ed
+                  ON ed.fixture_id = ?
+                 AND ed.asset_id = item.asset_id
+                 AND ed.revision_hash = item.source_version_hash
+                LEFT JOIN public_catalog_publications AS catalog
+                  ON catalog.asset_id = item.asset_id
+                 AND catalog.source_version_hash = COALESCE(NULLIF(ed.receipt_version_hash, ''), item.source_version_hash)
+                WHERE item.run_id = ?
+                  AND item.status = 'verified'
+                  AND COALESCE(catalog.state, 'pending') NOT IN ('local', 'live')
+                ORDER BY item.asset_id
+                """,
+                (fixture_id, run_id),
+            ).fetchall()
+            for prior_row in prior_rows:
+                prior_asset_id = str(prior_row["asset_id"])
+                prior_rev = str(prior_row["source_version_hash"])
+                prior_receipt_rev = str(prior_row["receipt_version_hash"] or prior_rev)
+                if prior_asset_id in pending_promotions:
+                    continue
+                receipts = recovery_receipts(repo_root, conn, fixture_id, prior_asset_id, prior_rev)
+                if receipts:
+                    pending_promotions[prior_asset_id] = {
+                        "asset_id": prior_asset_id,
+                        "source_version_hash": prior_rev,
+                        "receipt_version_hash": prior_receipt_rev,
+                        "upload_results": receipts,
+                    }
+
+    if should_promote and pending_promotions:
+        ordered_items = [pending_promotions[key] for key in sorted(pending_promotions)]
+        batch_result = promote_verified_assets_batch(
+            repo_root,
+            ordered_items,
+            fixture_id=fixture_id if scoped else None,
+            abort_on_validation_error=is_public_run,
+        )
+        if batch_result["errors"]:
+            timestamp = now_iso()
+            with connect(repo_root) as conn:
+                for failed_asset_id, promotion_error in batch_result["errors"].items():
+                    failed_rev = pending_promotions[failed_asset_id]["source_version_hash"]
+                    conn.execute(
+                        """
+                        UPDATE asset_upload_run_items
+                        SET status = 'failed', error_text = ?, completed_at = ?, updated_at = ?
+                        WHERE run_id = ? AND asset_id = ?
+                        """,
+                        (promotion_error, timestamp, timestamp, run_id, failed_asset_id),
+                    )
+                    if scoped:
+                        conn.execute(
+                            """
+                            UPDATE fixture_edition_delivery
+                            SET last_error = ?, updated_at = ?,
+                                delivery_state = CASE WHEN delivery_state = 'live' THEN 'live' ELSE 'failed' END
+                            WHERE fixture_id = ? AND asset_id = ? AND revision_hash = ?
+                            """,
+                            (promotion_error, timestamp, fixture_id, failed_asset_id, failed_rev),
+                        )
+                    elif not preserve_live_delivery_on_failure:
+                        conn.execute(
+                            """
+                            UPDATE asset_delivery_state
+                            SET delivery_state = 'failed', last_error = ?, updated_at = ?
+                            WHERE asset_id = ?
+                            """,
+                            (promotion_error, timestamp, failed_asset_id),
+                        )
+                    else:
+                        conn.execute(
+                            """
+                            UPDATE asset_delivery_state
+                            SET last_error = ?, updated_at = ?
+                            WHERE asset_id = ? AND delivery_state = 'live'
+                            """,
+                            (promotion_error, timestamp, failed_asset_id),
+                        )
+                recomputed = conn.execute(
+                    """
+                    SELECT count(*) total,
+                           sum(CASE WHEN status IN ('verified', 'live', 'failed', 'skipped') THEN 1 ELSE 0 END) processed,
+                           sum(CASE WHEN status = 'live' THEN 1 ELSE 0 END) live,
+                           sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
+                    FROM asset_upload_run_items WHERE run_id = ?
+                    """,
+                    (run_id,),
+                ).fetchone()
+                total = int(recomputed["total"] or 0)
+                processed = int(recomputed["processed"] or 0)
+                conn.execute(
+                    """
+                    UPDATE asset_upload_runs
+                    SET processed_count = ?, live_count = ?, failed_count = ?,
+                        remaining_count = ?, updated_at = ?
+                    WHERE run_id = ?
+                    """,
+                    (
+                        processed,
+                        int(recomputed["live"] or 0),
+                        int(recomputed["failed"] or 0),
+                        max(0, total - processed),
+                        timestamp,
+                        run_id,
+                    ),
+                )
+                conn.commit()
+            if progress:
+                progress(upload_run_status(repo_root, run_id))
+
     completed_at = now_iso()
     with connect(repo_root) as conn:
         summary = conn.execute(
@@ -1271,7 +1527,9 @@ def request_upload_run_cancel(repo_root: Path, run_id: str) -> dict[str, Any]:
         if not row:
             raise ValueError("upload run does not exist")
         status = str(row["status"])
-        if status in {"queued", "running"}:
+        from public_publication_state import get
+        public_run = get(conn,run_id)
+        if status in {"queued", "running"} or (public_run and public_run['status']=='running'):
             terminal_status = "cancelled" if status == "queued" else status
             conn.execute(
                 """
@@ -1279,9 +1537,9 @@ def request_upload_run_cancel(repo_root: Path, run_id: str) -> dict[str, Any]:
                 SET cancel_requested = 1, status = ?,
                     completed_at = CASE WHEN ? = 'cancelled' THEN ? ELSE completed_at END,
                     updated_at = ?
-                WHERE run_id = ?
+                WHERE run_id = ? AND status = ?
                 """,
-                (terminal_status, terminal_status, timestamp, timestamp, run_id),
+                (terminal_status, terminal_status, timestamp, timestamp, run_id, status),
             )
             conn.commit()
     return upload_run_status(repo_root, run_id)
@@ -1295,20 +1553,52 @@ def upload_run_status(repo_root: Path, run_id: str) -> dict[str, Any]:
         ).fetchone()
         if not row:
             raise ValueError("upload run does not exist")
-        items = conn.execute(
-            """
-            SELECT item.asset_id, item.source_version_hash, item.status, item.error_text,
-                   item.updated_at,
-                   COALESCE(catalog.state, 'not-applicable') AS catalog_state
-            FROM asset_upload_run_items AS item
-            LEFT JOIN public_catalog_publications AS catalog
-              ON catalog.asset_id = item.asset_id
-             AND catalog.source_version_hash = item.source_version_hash
-            WHERE item.run_id = ? ORDER BY item.asset_id
-            """,
-            (run_id,),
-        ).fetchall()
-    return {
+        scoped_status = editions_enabled(conn)
+        if scoped_status:
+            items = conn.execute(
+                """
+                SELECT item.asset_id, item.source_version_hash, item.status, item.error_text,
+                       item.updated_at,
+                       COALESCE(catalog.state, 'not-applicable') AS catalog_state
+                FROM asset_upload_run_items AS item
+                LEFT JOIN fixture_edition_delivery AS ed
+                  ON ed.fixture_id = ?
+                 AND ed.asset_id = item.asset_id
+                 AND ed.revision_hash = item.source_version_hash
+                LEFT JOIN public_catalog_publications AS catalog
+                  ON catalog.asset_id = item.asset_id
+                 AND catalog.source_version_hash = COALESCE(NULLIF(ed.receipt_version_hash, ''), item.source_version_hash)
+                WHERE item.run_id = ? ORDER BY item.asset_id
+                """,
+                (row['fixture_id'] if 'fixture_id' in row.keys() else '', run_id),
+            ).fetchall()
+        else:
+            items = conn.execute(
+                """
+                SELECT item.asset_id, item.source_version_hash, item.status, item.error_text,
+                       item.updated_at,
+                       COALESCE(catalog.state, 'not-applicable') AS catalog_state
+                FROM asset_upload_run_items AS item
+                LEFT JOIN public_catalog_publications AS catalog
+                  ON catalog.asset_id = item.asset_id
+                 AND catalog.source_version_hash = item.source_version_hash
+                WHERE item.run_id = ? ORDER BY item.asset_id
+                """,
+                (run_id,),
+            ).fetchall()
+        has_public_observations = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='view' AND name='public_access_current'"
+        ).fetchone() is not None
+        observed_items = []
+        for item in items:
+            value = dict(item)
+            verified = conn.execute("""SELECT expires_at FROM public_access_current
+                WHERE fixture_id=? AND asset_id=? AND approval_revision_hash=?""",
+                (row['fixture_id'] if 'fixture_id' in row.keys() else '',item['asset_id'],item['source_version_hash'])).fetchone() if has_public_observations else None
+            value['public_access_expires_at'] = verified['expires_at'] if verified else ''
+            observed_items.append(value)
+        from public_publication_state import overlay
+        return overlay(conn, {
         "ok": True,
         "runId": run_id,
         "status": str(row["status"]),
@@ -1321,8 +1611,9 @@ def upload_run_status(repo_root: Path, run_id: str) -> dict[str, Any]:
         "concurrency": int(row["concurrency"] or 1),
         "startedAt": str(row["started_at"] or ""),
         "completedAt": str(row["completed_at"] or ""),
-        "items": [dict(item) for item in items],
-    }
+        "lastError": str(row["last_error"] or ""),
+        "items": observed_items,
+        })
 
 
 def record_sale_reference(
@@ -1377,8 +1668,11 @@ def create_r2_reconciliation_run(
     *,
     commit: bool = False,
     exceptional_sold_purge: bool = False,
+    worker_token: str = "",
     now: str | None = None,
 ) -> dict[str, Any]:
+    if exceptional_sold_purge:
+        raise ValueError("completed-sale objects are retained without expiry and cannot be purged")
     timestamp = now or now_iso()
     run_id = f"r2rec-{uuid.uuid4().hex[:16]}"
     mode = "exceptional-sold-purge" if exceptional_sold_purge else ("commit" if commit else "plan")
@@ -1390,10 +1684,19 @@ def create_r2_reconciliation_run(
             """
             INSERT INTO r2_reconciliation_runs (
               run_id, mode, status, stage, requested_count, remaining_count,
-              created_at, updated_at
-            ) VALUES (?, ?, 'running', 'Queued', ?, ?, ?, ?)
+              worker_token, heartbeat_at, created_at, updated_at
+            ) VALUES (?, ?, 'running', 'Starting worker', ?, ?, ?, ?, ?, ?)
             """,
-            (run_id, mode, requested, requested, timestamp, timestamp),
+            (
+                run_id,
+                mode,
+                requested,
+                requested,
+                str(worker_token or ""),
+                timestamp,
+                timestamp,
+                timestamp,
+            ),
         )
         conn.commit()
     return reconciliation_run_status(repo_root, run_id)
@@ -1423,8 +1726,167 @@ def reconciliation_run_status(repo_root: Path, run_id: str) -> dict[str, Any]:
         "remaining": int(row["remaining_count"] or 0),
         "cancelRequested": bool(row["cancel_requested"]),
         "error": str(row["error_text"] or ""),
+        "recoveryState": str(row["recovery_state"] or ""),
+        "recoveryReason": str(row["recovery_reason"] or ""),
         "completedAt": str(row["completed_at"] or ""),
         "actions": _read_json(row["actions_json"], []),
+    }
+
+
+def register_r2_reconciliation_worker(
+    repo_root: Path,
+    run_id: str,
+    *,
+    worker_pid: int,
+    worker_token: str,
+    now: str | None = None,
+) -> dict[str, Any]:
+    timestamp = now or now_iso()
+    token = str(worker_token or "").strip()
+    if worker_pid <= 0 or not token:
+        raise ValueError("R2 reconciliation worker identity is incomplete")
+    with connect(repo_root) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE r2_reconciliation_runs
+            SET worker_pid = ?, heartbeat_at = ?, stage = 'Checking R2 references',
+                updated_at = ?
+            WHERE run_id = ? AND status = 'running' AND worker_token = ?
+            """,
+            (worker_pid, timestamp, timestamp, run_id, token),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("R2 reconciliation worker could not claim its durable run")
+        conn.commit()
+    return reconciliation_run_status(repo_root, run_id)
+
+
+def record_r2_reconciliation_failure(
+    repo_root: Path,
+    run_id: str,
+    error: str,
+    *,
+    now: str | None = None,
+) -> dict[str, Any]:
+    timestamp = now or now_iso()
+    with connect(repo_root) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE r2_reconciliation_runs
+            SET status = 'failed', stage = 'Failed', error_text = ?,
+                completed_at = ?, heartbeat_at = ?, updated_at = ?
+            WHERE run_id = ? AND status = 'running'
+            """,
+            (str(error or "R2 reconciliation worker failed"), timestamp, timestamp, timestamp, run_id),
+        )
+        if cursor.rowcount == 0:
+            row = conn.execute(
+                "SELECT run_id FROM r2_reconciliation_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError("R2 reconciliation run does not exist")
+        conn.commit()
+    return reconciliation_run_status(repo_root, run_id)
+
+
+def recover_r2_reconciliation_runs(
+    repo_root: Path,
+    *,
+    worker_alive: Callable[[int, str, str], bool] | None = None,
+    now: str | None = None,
+    startup_grace_seconds: int = R2_RECONCILIATION_START_GRACE_SECONDS,
+) -> dict[str, Any]:
+    """Terminalize orphaned R2 workers while preserving every checkpoint."""
+    timestamp = now or now_iso()
+    checked_at = _parse_timestamp(timestamp)
+    alive = worker_alive or (lambda _pid, _run_id, _token: False)
+    recovered_cancelled = 0
+    recovered_failed = 0
+    active_run_ids: list[str] = []
+    recovered_run_ids: list[str] = []
+    with connect(repo_root) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            """
+            SELECT * FROM r2_reconciliation_runs
+            WHERE status = 'running'
+            ORDER BY created_at, run_id
+            """
+        ).fetchall()
+        for row in rows:
+            run_id = str(row["run_id"])
+            worker_pid = int(row["worker_pid"] or 0)
+            worker_token = str(row["worker_token"] or "")
+            updated_at = _parse_timestamp(str(row["heartbeat_at"] or row["updated_at"]))
+            within_start_grace = (
+                worker_pid <= 0
+                and max(0.0, (checked_at - updated_at).total_seconds())
+                <= max(0, startup_grace_seconds)
+            )
+            process_is_alive = bool(
+                worker_pid > 0
+                and worker_token
+                and alive(worker_pid, run_id, worker_token)
+            )
+            if within_start_grace or process_is_alive:
+                active_run_ids.append(run_id)
+                conn.execute(
+                    """
+                    UPDATE r2_reconciliation_runs
+                    SET recovery_checked_at = ?
+                    WHERE run_id = ? AND status = 'running'
+                    """,
+                    (timestamp, run_id),
+                )
+                continue
+
+            cancelled = bool(row["cancel_requested"])
+            terminal_status = "cancelled" if cancelled else "failed"
+            stage = "Recovered stopped run" if cancelled else "Interrupted worker"
+            reason = (
+                "Cancellation was already requested and the recorded worker is no longer running."
+                if cancelled
+                else "The recorded R2 reconciliation worker exited before a terminal receipt; start a new preview."
+            )
+            conn.execute(
+                """
+                UPDATE r2_reconciliation_runs
+                SET status = ?, stage = ?, error_text = ?, completed_at = ?,
+                    heartbeat_at = ?, recovery_state = 'recovered',
+                    recovery_reason = ?, recovery_checked_at = ?, updated_at = ?
+                WHERE run_id = ? AND status = 'running'
+                """,
+                (
+                    terminal_status,
+                    stage,
+                    "" if cancelled else reason,
+                    timestamp,
+                    timestamp,
+                    reason,
+                    timestamp,
+                    timestamp,
+                    run_id,
+                ),
+            )
+            recovered_run_ids.append(run_id)
+            if cancelled:
+                recovered_cancelled += 1
+            else:
+                recovered_failed += 1
+        conn.commit()
+
+    latest_run_id = (active_run_ids or recovered_run_ids or [""])[-1]
+    return {
+        "ok": True,
+        "activeCount": len(active_run_ids),
+        "recoveredCancelledCount": recovered_cancelled,
+        "recoveredFailedCount": recovered_failed,
+        "latestRun": (
+            reconciliation_run_status(repo_root, latest_run_id)
+            if latest_run_id
+            else None
+        ),
     }
 
 
@@ -1460,7 +1922,9 @@ def reconcile_r2_objects(
     run_id: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Two-pass quarantine. Sold keys are immutable absent exceptional workflow."""
+    """Two-pass quarantine. Completed-sale keys are immutable without expiry."""
+    if exceptional_sold_purge:
+        raise ValueError("completed-sale objects are retained without expiry and cannot be purged")
     timestamp = now or now_iso()
     current_time = _parse_timestamp(timestamp)
     mode = "exceptional-sold-purge" if exceptional_sold_purge else ("commit" if commit else "plan")
@@ -1506,8 +1970,13 @@ def reconcile_r2_objects(
             """
         ).fetchall()
         conn.execute(
-            "UPDATE r2_reconciliation_runs SET status = 'running', stage = 'Checking R2 references', updated_at = ? WHERE run_id = ?",
-            (timestamp, run_id),
+            """
+            UPDATE r2_reconciliation_runs
+            SET status = 'running', stage = 'Checking R2 references',
+                heartbeat_at = ?, updated_at = ?
+            WHERE run_id = ?
+            """,
+            (timestamp, timestamp, run_id),
         )
         conn.commit()
         counts = {
@@ -1676,7 +2145,7 @@ def reconcile_r2_objects(
                 SET stage = ?, scanned_count = ?, protected_count = ?,
                     quarantined_count = ?, restored_count = ?,
                     eligible_delete_count = ?, deleted_count = ?,
-                    remaining_count = ?, actions_json = ?, updated_at = ?
+                    remaining_count = ?, actions_json = ?, heartbeat_at = ?, updated_at = ?
                 WHERE run_id = ?
                 """,
                 (
@@ -1689,6 +2158,7 @@ def reconcile_r2_objects(
                     counts["deleted"],
                     max(0, len(objects) - counts["scanned"]),
                     _json(actions),
+                    checkpoint,
                     checkpoint,
                     run_id,
                 ),
@@ -1704,7 +2174,7 @@ def reconcile_r2_objects(
                 quarantined_count = ?, restored_count = ?,
                 eligible_delete_count = ?, deleted_count = ?,
                 remaining_count = ?, actions_json = ?,
-                completed_at = ?, updated_at = ?
+                completed_at = ?, heartbeat_at = ?, updated_at = ?
             WHERE run_id = ?
             """,
             (
@@ -1718,6 +2188,7 @@ def reconcile_r2_objects(
                 counts["deleted"],
                 max(0, len(objects) - counts["scanned"]),
                 _json(actions),
+                completed_at,
                 completed_at,
                 completed_at,
                 run_id,

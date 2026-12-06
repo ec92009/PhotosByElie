@@ -5,6 +5,22 @@ public enum CullingGridLayout {
     public static let spacing = 8.0
     public static let maximumColumns = 10
 
+    public struct Viewport: Equatable, Sendable {
+        public let width: Double
+        public let contentWidth: Double
+        public let columns: Int
+        public let columnWidth: Double
+
+        public var occupiedWidth: Double {
+            columnWidth * Double(columns)
+                + CullingGridLayout.spacing * Double(max(0, columns - 1))
+        }
+
+        public var occupiedViewportWidth: Double {
+            occupiedWidth + max(0, width - contentWidth)
+        }
+    }
+
     public static func maximumColumnsThatFit(width: Double) -> Int {
         guard width > 0 else { return 1 }
         let count = Int((width + spacing) / (minimumColumnWidth + spacing))
@@ -19,6 +35,27 @@ public enum CullingGridLayout {
         let count = max(1, columns)
         let available = width - (Double(count - 1) * spacing)
         return max(minimumColumnWidth, available / Double(count))
+    }
+
+    public static func viewport(
+        width: Double,
+        requestedColumns: Int,
+        horizontalPadding: Double = 6
+    ) -> Viewport {
+        let viewportWidth = max(0, width)
+        let paddingWidth = max(0, horizontalPadding) * 2
+        let contentWidth = max(0, viewportWidth - paddingWidth)
+        let columns = clampedColumnCount(requestedColumns, width: contentWidth)
+        let availableForColumns = max(
+            0,
+            contentWidth - spacing * Double(max(0, columns - 1))
+        )
+        return Viewport(
+            width: viewportWidth,
+            contentWidth: contentWidth,
+            columns: columns,
+            columnWidth: availableForColumns / Double(columns)
+        )
     }
 }
 
@@ -64,6 +101,8 @@ public enum CullingPickFilter: String, CaseIterable, Sendable {
     case undecided
     case picked
     case rejected
+    case uploaded
+    case uploadedWithoutApproval = "uploaded-without-approval"
 
     public var label: String {
         switch self {
@@ -71,10 +110,12 @@ public enum CullingPickFilter: String, CaseIterable, Sendable {
         case .undecided: "Undecided"
         case .picked: "Picked"
         case .rejected: "Rejected"
+        case .uploaded: "Uploaded"
+        case .uploadedWithoutApproval: "Uploaded without approval"
         }
     }
 
-    public static var selectableCases: [Self] { [.undecided, .picked, .rejected] }
+    public static var selectableCases: [Self] { [.undecided, .picked, .rejected, .uploaded] }
 }
 
 public enum CullingColorFilter: String, CaseIterable, Sendable {
@@ -99,25 +140,67 @@ public enum CullingColorFilter: String, CaseIterable, Sendable {
     }
 }
 
+public enum CullingMegapixelComparison: String, CaseIterable, Sendable, Identifiable {
+    case lessThan = "lt"
+    case atMost = "lte"
+    case equal = "eq"
+    case atLeast = "gte"
+    case greaterThan = "gt"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .lessThan: "<"
+        case .atMost: "≤"
+        case .equal: "="
+        case .atLeast: "≥"
+        case .greaterThan: ">"
+        }
+    }
+
+    public func matches(_ megapixels: Double, threshold: Double) -> Bool {
+        switch self {
+        case .lessThan: megapixels < threshold
+        case .atMost: megapixels <= threshold
+        case .equal: megapixels == threshold
+        case .atLeast: megapixels >= threshold
+        case .greaterThan: megapixels > threshold
+        }
+    }
+}
+
 public struct CullingQuery: Sendable, Equatable {
     public var search: String
     public var media: Set<CullingMediaFilter>
     public var pick: Set<CullingPickFilter>
     public var ratings: Set<Int>
     public var colors: Set<CullingColorFilter>
+    public var dateFrom: String
+    public var dateTo: String
+    public var megapixelComparison: CullingMegapixelComparison?
+    public var megapixelValue: Double?
 
     public init(
         search: String = "",
         media: Set<CullingMediaFilter> = Set(CullingMediaFilter.selectableCases),
         pick: Set<CullingPickFilter> = Set(CullingPickFilter.selectableCases),
         ratings: Set<Int> = Set(0...5),
-        colors: Set<CullingColorFilter> = Set(CullingColorFilter.selectableCases)
+        colors: Set<CullingColorFilter> = Set(CullingColorFilter.selectableCases),
+        dateFrom: String = "",
+        dateTo: String = "",
+        megapixelComparison: CullingMegapixelComparison? = nil,
+        megapixelValue: Double? = nil
     ) {
         self.search = search
         self.media = media
         self.pick = pick
         self.ratings = ratings
         self.colors = colors
+        self.dateFrom = dateFrom
+        self.dateTo = dateTo
+        self.megapixelComparison = megapixelComparison
+        self.megapixelValue = megapixelValue
     }
 }
 
@@ -129,6 +212,10 @@ public struct CullingCandidate: Identifiable, Sendable, Equatable {
     public var cameraBody: String
     public var lens: String
     public var focalLength: String
+    public var capturedAt: String
+    public var pixelWidth: Int
+    public var pixelHeight: Int
+    public var isUploaded = false
     public var decision: SidecarDecisionState
 
     public init(
@@ -139,6 +226,9 @@ public struct CullingCandidate: Identifiable, Sendable, Equatable {
         cameraBody: String = "",
         lens: String = "",
         focalLength: String = "",
+        capturedAt: String = "",
+        pixelWidth: Int = 0,
+        pixelHeight: Int = 0,
         decision: SidecarDecisionState? = nil
     ) {
         self.id = id
@@ -148,6 +238,9 @@ public struct CullingCandidate: Identifiable, Sendable, Equatable {
         self.cameraBody = cameraBody
         self.lens = lens
         self.focalLength = focalLength
+        self.capturedAt = capturedAt
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
         self.decision = decision ?? SidecarDecisionState(assetId: id)
     }
 }
@@ -238,6 +331,12 @@ enum CullingSearch {
 }
 
 public enum CullingWorkspace {
+    public static func displayedMegapixels(pixelWidth: Int, pixelHeight: Int) -> Double? {
+        guard pixelWidth > 0, pixelHeight > 0 else { return nil }
+        let raw = Double(pixelWidth) * Double(pixelHeight) / 1_000_000
+        return (raw * 10).rounded() / 10
+    }
+
     public static func captureDate(_ value: String) -> Date? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -302,17 +401,105 @@ public enum CullingWorkspace {
             return false
         }
 
+        let (dateFrom, dateTo) = normalizedDateRange(
+            dateFrom: query.dateFrom,
+            dateTo: query.dateTo
+        )
+        if dateFrom != nil || dateTo != nil {
+            guard let capturedDay = normalizedCapturedDay(candidate.capturedAt) else {
+                return false
+            }
+            if let dateFrom, capturedDay < dateFrom { return false }
+            if let dateTo, capturedDay > dateTo { return false }
+        }
+
+        if let comparison = query.megapixelComparison,
+           let threshold = query.megapixelValue,
+           threshold > 0 {
+            guard let megapixels = displayedMegapixels(
+                pixelWidth: candidate.pixelWidth,
+                pixelHeight: candidate.pixelHeight
+            ), comparison.matches(megapixels, threshold: threshold) else {
+                return false
+            }
+        }
+
         let media = normalizedMedia(candidate.mediaType)
         let mediaFilter: CullingMediaFilter = media == "video" ? .videos : .photos
         guard query.media.contains(mediaFilter) else { return false }
         let pickFilter = normalizedPick(candidate.decision.pickState)
-        guard query.pick.contains(pickFilter) else { return false }
+        guard matchesPick(candidate, query: query, pick: pickFilter) else { return false }
         guard query.ratings.contains(candidate.decision.rating) else { return false }
         let colorFilter = CullingColorFilter(
             rawValue: candidate.decision.color.isEmpty ? "none" : candidate.decision.color
         ) ?? .none
         guard query.colors.contains(colorFilter) else { return false }
         return true
+    }
+
+    private static func matchesPick(
+        _ candidate: CullingCandidate,
+        query: CullingQuery,
+        pick: CullingPickFilter
+    ) -> Bool {
+        query.pick.contains(pick)
+            || (query.pick.contains(.uploaded) && candidate.isUploaded)
+            || (
+                query.pick.contains(.uploadedWithoutApproval)
+                    && candidate.isUploaded
+                    && !(pick == .picked && candidate.decision.metadataState == "approved")
+            )
+    }
+
+    static func normalizedDateBoundary(_ value: String, endOfRange: Bool) -> String? {
+        let parts = value.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-")
+        guard (1...3).contains(parts.count),
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+              let year = Int(parts[0]), (1...9_999).contains(year) else {
+            return nil
+        }
+        let month = parts.count >= 2 ? Int(parts[1]) : (endOfRange ? 12 : 1)
+        guard let month, (1...12).contains(month) else { return nil }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day: Int
+        if parts.count == 3 {
+            guard let parsedDay = Int(parts[2]) else { return nil }
+            day = parsedDay
+        } else if endOfRange,
+                  let monthStart = calendar.date(from: DateComponents(year: year, month: month)),
+                  let range = calendar.range(of: .day, in: .month, for: monthStart) {
+            day = range.count
+        } else {
+            day = 1
+        }
+        let components = DateComponents(year: year, month: month, day: day)
+        guard let date = calendar.date(from: components),
+              calendar.dateComponents([.year, .month, .day], from: date) == components else {
+            return nil
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    static func normalizedDateRange(
+        dateFrom: String,
+        dateTo: String
+    ) -> (from: String?, to: String?) {
+        let from = normalizedDateBoundary(dateFrom, endOfRange: false)
+        let to = normalizedDateBoundary(dateTo, endOfRange: true)
+        if let from, let to, from > to {
+            return (to, from)
+        }
+        return (from, to)
+    }
+
+    static func normalizedCapturedDay(_ value: String) -> String? {
+        let prefix = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10))
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "/", with: "-")
+        guard prefix.split(separator: "-").count == 3 else { return nil }
+        return normalizedDateBoundary(prefix, endOfRange: false)
     }
 
     private static func normalizedMedia(_ value: String) -> String {

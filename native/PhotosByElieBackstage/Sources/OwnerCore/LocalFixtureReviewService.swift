@@ -25,6 +25,7 @@ public protocol LocalFixtureReviewReading: Sendable {
         mode: FixtureReviewMode,
         stateFilters: [String],
         proposalAvailableOnly: Bool,
+        rawBackingOnly: Bool,
         mediaFilters: [String],
         offset: Int,
         limit: Int,
@@ -48,7 +49,12 @@ public protocol LocalFixtureCullingReading: Sendable {
         editorialFilters: [GalleryEditorialFilter],
         deliveryFilters: [GalleryDeliveryFilter],
         sourceFilters: [GallerySourceFilter],
-        burstsOnly: Bool
+        rawBackingOnly: Bool,
+        burstsOnly: Bool,
+        dateFrom: String,
+        dateTo: String,
+        megapixelComparison: CullingMegapixelComparison?,
+        megapixelValue: Double?
     ) async throws -> FixtureCullingWindow?
 }
 
@@ -98,6 +104,7 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
         mode: FixtureReviewMode,
         stateFilters: [String],
         proposalAvailableOnly: Bool,
+        rawBackingOnly: Bool,
         mediaFilters: [String],
         offset: Int,
         limit: Int,
@@ -108,6 +115,7 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
             mode: mode,
             stateFilters: stateFilters,
             proposalAvailableOnly: proposalAvailableOnly,
+            rawBackingOnly: rawBackingOnly,
             mediaFilters: mediaFilters,
             offset: offset,
             limit: limit,
@@ -136,7 +144,12 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
         editorialFilters: [GalleryEditorialFilter],
         deliveryFilters: [GalleryDeliveryFilter],
         sourceFilters: [GallerySourceFilter],
-        burstsOnly: Bool
+        rawBackingOnly: Bool,
+        burstsOnly: Bool,
+        dateFrom: String,
+        dateTo: String,
+        megapixelComparison: CullingMegapixelComparison?,
+        megapixelValue: Double?
     ) throws -> FixtureCullingWindow? {
         var window = try nativeCullingStore().cullingWindow(
             fixtureID: fixtureID,
@@ -151,7 +164,12 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
             editorialFilters: editorialFilters,
             deliveryFilters: deliveryFilters,
             sourceFilters: sourceFilters,
-            burstsOnly: burstsOnly
+            rawBackingOnly: rawBackingOnly,
+            burstsOnly: burstsOnly,
+            dateFrom: dateFrom,
+            dateTo: dateTo,
+            megapixelComparison: megapixelComparison,
+            megapixelValue: megapixelValue
         )
         let metadata = sourceMetadata(assetIDs: window.items.map(\.id))
         for index in window.items.indices {
@@ -204,6 +222,7 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
         let proposalID = try optionalString("proposalId", from: payload)
         let aiReasons = try optionalStringArray("aiReasons", from: payload) ?? []
         let aiNote = try optionalString("aiNote", from: payload) ?? ""
+        let visualReasons = try optionalStringArray("visualAIReasons", from: payload) ?? []
         let propagate = payload["propagate"]?.boolValue ?? false
         return try nativeStore().applyReview(
             action,
@@ -216,7 +235,8 @@ public struct LocalFixtureReviewService: LocalFixtureReviewServing, LocalFixture
             country: country,
             proposalID: proposalID,
             aiReasons: aiReasons,
-            aiNote: aiNote
+            aiNote: aiNote,
+            visualAIReasons: visualReasons
         )
     }
 

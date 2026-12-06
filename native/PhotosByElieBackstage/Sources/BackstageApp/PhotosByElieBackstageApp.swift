@@ -10,18 +10,25 @@ public struct BackstageApplication: App {
     private var navigationSidebarVisible = true
 
     public init() {
+        let isReadOnlyAccessibilitySmoke = BackstageAccessibilitySmokeMode.isEnabled()
         // PBB-92: a current Backstage launch is the final authority over any
         // helper left by an older install or rollback. Retirement is
         // recoverable and intentionally does not touch historical archives.
-        do {
-            _ = try RetiredPhotosBridgeService().retireInstalledArtifacts()
-        } catch {
-            NSLog(
-                "PBB-92 could not retire a legacy Photos Bridge artifact: %@",
-                error.localizedDescription
-            )
+        if !isReadOnlyAccessibilitySmoke {
+            do {
+                _ = try RetiredPhotosBridgeService().retireInstalledArtifacts()
+            } catch {
+                NSLog(
+                    "PBB-92 could not retire a legacy Photos Bridge artifact: %@",
+                    error.localizedDescription
+                )
+            }
         }
-        _model = StateObject(wrappedValue: BackstageViewModel())
+        _model = StateObject(
+            wrappedValue: isReadOnlyAccessibilitySmoke
+                ? BackstageAccessibilitySmokeMode.makeModel()
+                : BackstageViewModel()
+        )
     }
 
     public var body: some Scene {
@@ -36,12 +43,14 @@ public struct BackstageApplication: App {
                     List(BackstageViewModel.Section.allCases, selection: $model.selection) { section in
                         Label(section.title, systemImage: icon(for: section))
                             .tag(section)
+                            .accessibilityIdentifier("backstage.sidebar.\(section.rawValue)")
                     }
+                    .accessibilityLabel("Sidebar")
                 }
                 .navigationTitle("Backstage")
                 .frame(minWidth: 230, idealWidth: 260)
             } detail: {
-                detail
+                workspaceDetail
                     .frame(
                         minWidth: 760,
                         maxWidth: .infinity,
@@ -52,6 +61,38 @@ public struct BackstageApplication: App {
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             HStack(spacing: 10) {
+                                if let editLabel = model.externalEdit.activeLabel {
+                                    if model.isExternalEditOperationInProgress {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .help(model.externalEdit.status)
+                                    }
+                                    Menu {
+                                        Button("Return finished file…") {
+                                            model.chooseExternalEditReturn()
+                                        }
+                                        .disabled(!model.canReceiveExternalEditReturn)
+                                        .backstageHelp("Choose the finished image that should become the current rendition for this edit job.")
+                                        Button("Show return folder") {
+                                            model.revealExternalEditReturnFolder()
+                                        }
+                                        .backstageHelp("Reveal the configured return folder for the active external edit in Finder.")
+                                        Button("Choose return folder…") {
+                                            model.chooseExternalEditReturnDirectory()
+                                        }
+                                        .backstageHelp("Choose the folder Backstage watches for finished external edits.")
+                                        Divider()
+                                        Button("Cancel edit job", role: .destructive) {
+                                            model.requestCancelExternalEdit()
+                                        }
+                                        .backstageHelp("Cancel the active external edit without replacing its current Backstage rendition.")
+                                    } label: {
+                                        Label(editLabel, systemImage: "paintbrush.pointed")
+                                            .lineLimit(1)
+                                    }
+                                    .disabled(model.isExternalEditOperationInProgress)
+                                    .backstageHelp("Return, locate, reconfigure, or cancel the active external edit from any Backstage workspace.")
+                                }
                                 Text(backstageVersionLabel)
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(.secondary)
@@ -83,24 +124,38 @@ public struct BackstageApplication: App {
                         }
                     }
             }
+            // Keep the navigation sidebar beside the workspace so changing its
+            // visibility produces a real detail-width update for Gallery.
+            .navigationSplitViewStyle(.balanced)
             .background(SplitViewAutosaver(name: "PhotosByElieBackstage.NavigationSplit"))
-            .background(WindowFrameAutosaver(name: "PhotosByElieBackstage.MainWindow"))
+            .background(WindowFrameAutosaver(
+                name: BackstageWindowFrameStore.mainWindowAutosaveName
+            ))
             .frame(minWidth: 1_120, minHeight: 720)
             .onAppear { applicationDelegate.attach(model: model) }
-            .task { model.startPreviewIPC() }
-            .task { await model.bootstrapAuthentication() }
+            .task {
+                guard !model.isReadOnlyAccessibilitySmoke else { return }
+                model.startPreviewIPC()
+            }
+            .task {
+                guard !model.isReadOnlyAccessibilitySmoke else { return }
+                await model.bootstrapAuthentication()
+            }
             .onChange(of: model.selectedFixtureID) { oldFixtureID, newFixtureID in
                 guard oldFixtureID != newFixtureID, !newFixtureID.isEmpty else { return }
                 Task { await model.refreshVisibleFixtureSurface() }
             }
         }
         .commands {
+            BackstageNavigationCommands(model: model)
+            BackstageSelectAllCommands(model: model)
             BackstageUndoCommands(model: model)
             CommandMenu("Backstage") {
                 Button("Refresh Activity") {
                     Task { await model.refreshActions() }
                 }
                 .keyboardShortcut("r")
+                .disabled(model.isRefreshing || model.isReadOnlyAccessibilitySmoke)
                 .backstageHelp("Reload the latest audited Owner activity records and their progress states.")
             }
         }
@@ -124,6 +179,28 @@ public struct BackstageApplication: App {
     }
 
     @ViewBuilder
+    private var workspaceDetail: some View {
+        VStack(spacing: 0) {
+            if model.isReadOnlyAccessibilitySmoke {
+                HStack(spacing: 12) {
+                    BackstageFeedbackView(
+                        message: "Read-only installed-app accessibility smoke is active.",
+                        isWorking: true
+                    )
+                    .accessibilityIdentifier("backstage.smoke.busy-state")
+                    Text("Read-only workspace: \((model.selection ?? .overview).title)")
+                        .font(.caption.monospaced())
+                        .accessibilityIdentifier("backstage.smoke.current-workspace")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                Divider()
+            }
+            detail
+        }
+    }
+
+    @ViewBuilder
     private var detail: some View {
         switch model.selection ?? .overview {
         case .overview:
@@ -135,15 +212,17 @@ public struct BackstageApplication: App {
         case .access:
             AccessControlView(model: model)
         case .culling:
-            CullingView(model: model)
+            CullingView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)
+        case .editReturns:
+            EditReturnsView(model: model)
         case .review:
-            ReviewView(model: model)
+            ReviewView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)
         case .metadata:
             MetadataGiveBackView(model: model)
         case .wasteBasket:
-            LifecycleView(model: model)
+            LifecycleView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)
         case .uploads:
-            UploadView(model: model)
+            UploadView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)
         case .delivery:
             DeliverablesView(model: model)
         case .publication:
@@ -160,6 +239,7 @@ public struct BackstageApplication: App {
         case .fixtures: "folder.badge.gearshape"
         case .access: "person.2"
         case .culling: "photo.stack"
+        case .editReturns: "photo.on.rectangle.angled"
         case .review: "checkmark.bubble"
         case .metadata: "tag"
         case .wasteBasket: "trash"
@@ -196,6 +276,69 @@ struct BackstageSectionCard<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct BackstageNavigationCommands: Commands {
+    @ObservedObject var model: BackstageViewModel
+
+    var body: some Commands {
+        CommandMenu("Navigate") {
+            navigationButton("Overview", section: .overview, key: "1")
+            navigationButton("Activity", section: .activity, key: "2")
+            navigationButton("Fixtures", section: .fixtures, key: "3")
+            navigationButton("People & Access", section: .access, key: "4")
+            navigationButton("Gallery", section: .culling, key: "5")
+            navigationButton("Edit Returns", section: .editReturns, key: "6")
+            navigationButton("Review", section: .review, key: "7")
+            navigationButton("Metadata", section: .metadata, key: "8")
+            navigationButton("Waste Basket", section: .wasteBasket, key: "9")
+            Divider()
+            navigationButton("Uploads", section: .uploads, key: "4", modifiers: [.command, .option])
+            navigationButton("Client Delivery", section: .delivery, key: "1", modifiers: [.command, .option])
+            navigationButton("Storage Maintenance", section: .publication, key: "2", modifiers: [.command, .option])
+            navigationButton("Updates", section: .updates, key: "3", modifiers: [.command, .option])
+        }
+    }
+
+    private func navigationButton(
+        _ title: String,
+        section: BackstageViewModel.Section,
+        key: KeyEquivalent,
+        modifiers: EventModifiers = .command
+    ) -> some View {
+        Button(title) {
+            model.selection = section
+        }
+        .keyboardShortcut(key, modifiers: modifiers)
+        .backstageHelp("Open the \(title) workspace through the same guarded section selection used by the Sidebar.")
+    }
+}
+
+private struct BackstageSelectAllCommands: Commands {
+    @ObservedObject var model: BackstageViewModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .textEditing) {
+            Button("Select All") {
+                if model.isReadOnlyAccessibilitySmoke {
+                    model.selectAllCurrentContent()
+                } else {
+                    let handledByFocusedControl = NSApp.sendAction(
+                        #selector(NSResponder.selectAll(_:)),
+                        to: nil,
+                        from: nil
+                    )
+                    if !handledByFocusedControl {
+                        model.selectAllCurrentContent()
+                    }
+                }
+            }
+            .keyboardShortcut("a", modifiers: .command)
+            .backstageHelp(
+                "Select all text in the focused field, all rows in the focused table, or every currently loaded item in the active Backstage workspace."
+            )
+        }
     }
 }
 
@@ -261,9 +404,10 @@ private struct OverviewView: View {
                             .disabled(model.isAuthenticating || model.isSettingUpThisMac)
                             .backstageHelp("Open the approved Owner identity check and return this Mac's short-lived enrollment result directly to Backstage. No credential is copied through the URL or clipboard.")
                             if model.isSettingUpThisMac {
-                                Button("Cancel setup", role: .cancel) {
+                                Button(model.isCancellingMacSetup ? "Cancelling…" : "Cancel setup", role: .cancel) {
                                     model.cancelMacSetup()
                                 }
+                                .disabled(model.isCancellingMacSetup)
                                 .backstageHelp("Cancel the active enrollment handoff. No device credential will be stored.")
                             }
                             Button("Check Keychain again") {
@@ -387,6 +531,98 @@ private struct OverviewView: View {
                         Text("The selected Mac will lose Owner access. If it is this Mac, its local Keychain credential will also be removed; Set up this Mac can recover it independently.")
                     }
                 }
+                if model.authentication.phase == .authenticated {
+                    BackstageSectionCard("Buyer support refund") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Refund a fully paid order only while delivery is still preparing or failed and no download access has been issued.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                TextField("PBE order ID", text: $model.paidOrderRefundOrderID)
+                                    .textFieldStyle(.roundedBorder)
+                                    .disabled(model.isReconcilingPaidOrderRefund || model.isUpdateOperationInProgress || model.isPaidOrderRefundConfirmationPresented)
+                                Button("Check with Stripe") {
+                                    model.startPaidOrderRefundPreview()
+                                }
+                                .disabled(
+                                    model.isReconcilingPaidOrderRefund || model.isUpdateOperationInProgress
+                                        || model.paidOrderRefundOrderID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                )
+                                .backstageHelp("Read the authoritative order record and reconcile its payment and refund state with Stripe. This check cannot issue a refund.")
+                            }
+                            BackstageFeedbackView(
+                                message: model.paidOrderRefundStatus,
+                                isWorking: model.isReconcilingPaidOrderRefund
+                            )
+                            if let preview = model.paidOrderRefundPreview {
+                                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                                    GridRow {
+                                        Text("Order")
+                                            .foregroundStyle(.secondary)
+                                        Text(preview.orderId)
+                                            .textSelection(.enabled)
+                                    }
+                                    GridRow {
+                                        Text("Full refund")
+                                            .foregroundStyle(.secondary)
+                                        Text(refundAmount(preview.amount, currency: preview.currency))
+                                    }
+                                    GridRow {
+                                        Text("Delivery")
+                                            .foregroundStyle(.secondary)
+                                        Text(preview.deliveryState)
+                                    }
+                                    GridRow {
+                                        Text("Downloads")
+                                            .foregroundStyle(.secondary)
+                                        Text(preview.entitlementState)
+                                    }
+                                    GridRow {
+                                        Text("Stripe refund")
+                                            .foregroundStyle(.secondary)
+                                        Text(preview.refundStatus)
+                                    }
+                                }
+                                Text(preview.consequence)
+                                    .font(.callout.weight(.semibold))
+                                TextField("Required support reason", text: $model.paidOrderRefundReason, axis: .vertical)
+                                    .textFieldStyle(.roundedBorder)
+                                    .disabled(model.isReconcilingPaidOrderRefund || model.isUpdateOperationInProgress || model.isPaidOrderRefundConfirmationPresented)
+                                    .lineLimit(2...4)
+                                    .disabled(!preview.eligible || model.isReconcilingPaidOrderRefund)
+                                Button("Review full refund…", role: .destructive) {
+                                    model.requestPaidOrderRefundConfirmation()
+                                }
+                                .disabled(
+                                    !preview.eligible
+                                        || model.isReconcilingPaidOrderRefund
+                                        || model.paidOrderRefundReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                )
+                                .backstageHelp("Open the final confirmation. The refund is not sent to Stripe until the destructive confirmation is accepted.")
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .confirmationDialog(
+                        "Refund \(model.paidOrderRefundPreview?.orderId ?? "this order") in full?",
+                        isPresented: Binding(
+                            get: { model.isPaidOrderRefundConfirmationPresented },
+                            set: { if !$0 { model.cancelPaidOrderRefundConfirmation() } }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        Button("Issue full refund", role: .destructive) {
+                            model.confirmPaidOrderRefund()
+                        }
+                        .backstageHelp("Issue the displayed full Stripe refund exactly once and permanently block this order's delivery and downloads.")
+                        Button("Cancel", role: .cancel) {
+                            model.cancelPaidOrderRefundConfirmation()
+                        }
+                        .backstageHelp("Close this confirmation without contacting Stripe or changing the order.")
+                    } message: {
+                        Text("Stripe will refund \(refundAmount(model.paidOrderRefundPreview?.amount ?? 0, currency: model.paidOrderRefundPreview?.currency ?? "usd")) and Photos By Elie will permanently block delivery and downloads for this order. Reason: \(model.paidOrderRefundReason)")
+                    }
+                }
                 BackstageSectionCard("Native Photos access") {
                     VStack(alignment: .leading, spacing: 10) {
                     LabeledContent("PhotoKit authority", value: "PhotosByElie Backstage")
@@ -397,6 +633,7 @@ private struct OverviewView: View {
                     Button(model.photoAccess == .notDetermined ? "Allow Photos" : "Refresh Photos access") {
                         Task { await model.authorizePhotosAccess() }
                     }
+                    .disabled(model.isPhotoLibraryOperationInProgress)
                     .backstageHelp("Authorize or recheck PhotosByElie Backstage's native PhotoKit access without launching another app or helper.")
                     }
                     .padding(6)
@@ -410,6 +647,14 @@ private struct OverviewView: View {
     private func abbreviatedDeviceID(_ deviceID: String) -> String {
         guard deviceID.count > 18 else { return deviceID }
         return "\(deviceID.prefix(18))…"
+    }
+
+    private func refundAmount(_ cents: Int, currency: String) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currency.uppercased()
+        return formatter.string(from: NSNumber(value: Double(cents) / 100))
+            ?? "\(currency.uppercased()) \(Double(cents) / 100)"
     }
 
     private func photoAccessLabel(_ access: PhotoLibraryAccess) -> String {
@@ -441,7 +686,7 @@ private struct BackstageUpdatesView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Label("Backstage updates", systemImage: "arrow.triangle.2.circlepath")
                     .font(.largeTitle.bold())
-                Text("Backstage downloads only a compatible, checksum- and signature-verified archive. Installation and rollback remain separate manual actions.")
+                Text("Backstage immediately downloads a newer compatible release, then verifies its checksum and signature. Installation and rollback remain separate manual actions.")
                     .foregroundStyle(.secondary)
 
                 BackstageSectionCard("Installed build") {
@@ -462,7 +707,7 @@ private struct BackstageUpdatesView: View {
             }
             .padding(24)
         }
-        .task {
+        .task(id: model.isAIPassActive) {
             guard model.shouldAutomaticallyCheckForUpdates else { return }
             await model.checkForUpdates()
         }
@@ -470,6 +715,20 @@ private struct BackstageUpdatesView: View {
 
     @ViewBuilder
     private var stateContent: some View {
+        if model.isAIPassActive {
+            Label(
+                "Update actions are unavailable while the AI proposal pass is active.",
+                systemImage: "sparkles"
+            )
+            .foregroundStyle(.orange)
+        }
+        if model.isCloudWorkflowActive {
+            Label(
+                "Update actions are unavailable while upload, catalog deployment, client delivery, or storage maintenance is active.",
+                systemImage: "shippingbox.and.arrow.backward"
+            )
+            .foregroundStyle(.orange)
+        }
         switch model.updateState {
         case .idle:
             Label("Preparing update check", systemImage: "arrow.triangle.2.circlepath")
@@ -481,12 +740,11 @@ private struct BackstageUpdatesView: View {
             statusLabel("Current", systemImage: "checkmark.circle.fill", color: .green)
             releaseSummary(manifest)
         case let .updateAvailable(manifest):
-            statusLabel("Update available", systemImage: "arrow.down.circle.fill", color: .orange)
+            statusLabel("Starting automatic download", systemImage: "arrow.down.circle.fill", color: .orange)
             releaseSummary(manifest)
-            Button("Download and verify") {
-                Task { await model.downloadVerifiedUpdate() }
-            }
-            .backstageHelp("Download the compatible archive into Backstage's cache, verify exact bytes and macOS signing trust, and leave the running app untouched.")
+            ProgressView()
+            Text("The compatible archive downloads automatically. Verification leaves the running app untouched; installation remains separate.")
+                .foregroundStyle(.secondary)
         case let .downloading(manifest, receivedBytes, totalBytes):
             statusLabel("Downloading", systemImage: "arrow.down.circle", color: .orange)
             releaseSummary(manifest)
@@ -502,47 +760,32 @@ private struct BackstageUpdatesView: View {
                     .foregroundStyle(.secondary)
             }
         case let .verified(update):
-            statusLabel("Verified and ready for review", systemImage: "checkmark.shield.fill", color: .green)
+            statusLabel("Verified and ready to install", systemImage: "checkmark.shield.fill", color: .green)
             releaseSummary(update.manifest)
-            Text("The archive passed exact-size, SHA-256, bundle-identity, and macOS code-signature checks. No install or launch was performed.")
+            Text("The archive passed exact-size, SHA-256, bundle-identity, and macOS code-signature checks. One action installs it, starts the new version, and closes this older copy after launch succeeds.")
                 .foregroundStyle(.secondary)
-            Button("Reveal verified update in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([update.bundleURL])
+            Button("Install and run new version") {
+                Task { await model.installAndRunVerifiedUpdate() }
             }
-            .backstageHelp("Reveal the isolated verified app bundle for a separately confirmed manual installation or rollback decision.")
-            Button("Install verified update") {
-                Task { await model.installVerifiedUpdate() }
-            }
+            .disabled(!model.canPerformBackstageUpdateActions)
             .buttonStyle(.borderedProminent)
-            .backstageHelp("Install the already verified release immediately, repeat release and signing checks, preserve the incumbent app as rollback, and atomically replace the canonical Backstage bundle.")
+            .backstageHelp("Install the verified release, repeat release and signing checks, preserve rollback, atomically replace the canonical app, start the new version, and close this older copy after launch succeeds.")
         case let .installing(manifest):
-            statusLabel("Installing verified update", systemImage: "arrow.triangle.2.circlepath", color: .orange)
+            statusLabel("Installing and opening new version", systemImage: "arrow.triangle.2.circlepath", color: .orange)
             releaseSummary(manifest)
             ProgressView()
-            Text("Staging and reverifying the complete app before the canonical bundle is exchanged.")
+            Text("Staging and reverifying the complete app before the canonical bundle is exchanged and launched.")
                 .foregroundStyle(.secondary)
         case let .installed(receipt):
-            statusLabel("Installed safely", systemImage: "checkmark.seal.fill", color: .green)
+            statusLabel("Installed; opening new version", systemImage: "checkmark.seal.fill", color: .green)
             releaseSummary(receipt.manifest)
-            Text("The verified release is installed at /Applications/PhotosByElie Backstage.app.")
+            ProgressView()
+            Text("The verified release is installed at /Applications/PhotosByElie Backstage.app. Waiting for the new process before closing this copy.")
                 .foregroundStyle(.secondary)
             if receipt.rollbackBundleURL != nil {
                 Text("The previous signed app is retained privately for rollback.")
                     .foregroundStyle(.secondary)
             }
-            Button("Quit and open installed Backstage") {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.createsNewApplicationInstance = true
-                NSWorkspace.shared.openApplication(
-                    at: receipt.installedBundleURL,
-                    configuration: configuration
-                ) { _, error in
-                    guard error == nil else { return }
-                    DispatchQueue.main.async { NSApp.terminate(nil) }
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .backstageHelp("Launch a new instance of the newly installed canonical Backstage app, then quit this older running copy after the launch succeeds.")
         case let .failed(message, recovery):
             statusLabel("Failed safely", systemImage: "exclamationmark.triangle.fill", color: .red)
             Text(message)
@@ -587,7 +830,7 @@ private struct DeliverablesView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Delivery & share links").font(.largeTitle.bold())
+                    Text("Client delivery").font(.largeTitle.bold())
                     Text(model.selectedFixtureBreadcrumb.isEmpty
                         ? "Fixture unavailable"
                         : model.selectedFixtureBreadcrumb)
@@ -596,9 +839,10 @@ private struct DeliverablesView: View {
                 }
                 Spacer()
                 Button("Load") { Task { await model.loadDeliverables() } }
+                    .disabled(model.isPhotosMaintenanceActive || model.isRunningDelivery || model.selectedFixtureID.isEmpty)
                     .backstageHelp("Load the selected fixture's existing PDF, video, originals, and share-link delivery records.")
             }
-            Text("Attach completed PDF, video, or originals products to their fixture. Recording a link never messages a client.")
+            Text("Record completed PDF, video, or originals packages and their authenticated share links. This workspace does not upload website photos or message a client.")
                 .foregroundStyle(.secondary)
             HStack {
                 Picker("Product", selection: $model.deliverableKind) {
@@ -610,7 +854,7 @@ private struct DeliverablesView: View {
                 TextField("Authenticated share URL", text: $model.deliverableShareLink)
                 Button("Record ready link") { Task { await model.linkDeliverable() } }
                     .disabled(
-                        model.isRunningDelivery
+                        !model.canStartCloudWorkflow
                             || model.selectedFixtureID.isEmpty
                             || !model.deliverableShareLink
                                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -631,12 +875,12 @@ private struct DeliverablesView: View {
             .overlay {
                 if model.deliverables.isEmpty {
                     ContentUnavailableView(
-                        model.selectedFixtureID.isEmpty ? "Choose a fixture" : "No products loaded",
+                        model.selectedFixtureID.isEmpty ? "Choose a fixture" : "No client deliveries yet",
                         systemImage: "shippingbox",
                         description: Text(
                             model.selectedFixtureID.isEmpty
                                 ? "Select a fixture, then load its existing delivery records."
-                                : "Load the fixture to inspect its PDF, video, originals, and share-link records."
+                                : "This stays empty until a completed PDF, video, or originals package is recorded for the fixture."
                         )
                     )
                 }
@@ -656,15 +900,15 @@ private struct PublicationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("R2 safety").font(.largeTitle.bold())
+                Text("Storage maintenance").font(.largeTitle.bold())
                 Spacer()
                 Button("Preview reconciliation") {
                     Task { await model.previewR2Reconciliation() }
                 }
-                .disabled(model.isRunningDelivery)
+                .disabled(!model.canStartCloudWorkflow)
                 .backstageHelp("Scan R2 references and sales protection, then preview quarantine, restore, and deletion eligibility without changing objects.")
                 Button("Apply guarded reconciliation…") { confirming = true }
-                    .disabled(model.isRunningDelivery || model.r2Reconciliation == nil)
+                    .disabled(!model.canStartCloudWorkflow || model.r2Reconciliation == nil)
                     .backstageHelp("Review the confirmation for applying exactly the currently previewed guarded R2 reconciliation.")
                 if model.isRunningR2Reconciliation {
                     Button(model.isCancellingR2Reconciliation ? "Stopping…" : "Stop safely") {
@@ -674,7 +918,7 @@ private struct PublicationView: View {
                     .backstageHelp("Stop after the current R2 object checkpoint. Completed quarantine, restore, protection, or deletion receipts remain auditable.")
                 }
             }
-            Text("Sold masters and sold derivatives are protected indefinitely. Other unreferenced objects enter a 30-day quarantine and can be deleted only after a second reconciliation still finds them unreferenced.")
+            Text("This is R2 storage cleanup, not website publication. Sold masters and derivatives stay protected; other unreferenced objects enter a 30-day quarantine and can be deleted only after a second reconciliation still finds them unreferenced.")
                 .foregroundStyle(.secondary)
             BackstageFeedbackView(
                 message: model.r2ReconciliationStatus,
@@ -711,6 +955,7 @@ private struct PublicationView: View {
         .padding()
         .task {
             if model.fixtures.isEmpty { await model.loadFixtures() }
+            await model.recoverR2ReconciliationRuns()
         }
         .confirmationDialog("Apply the guarded R2 reconciliation?", isPresented: $confirming) {
             Button("Apply reconciliation", role: .destructive) {
@@ -728,6 +973,7 @@ private struct PublicationView: View {
 struct LifecycleView: View {
     @ObservedObject var model: BackstageViewModel
     var isPreviewMode = false
+    @FocusState private var isLifecycleTableFocused: Bool
     @StateObject private var quickLook = BackstageQuickLookCoordinator()
     @StateObject private var lifecycleScrollPosition = LifecycleTableScrollPosition()
     @State private var confirmingEmpty = false
@@ -823,6 +1069,7 @@ struct LifecycleView: View {
         for item: LifecycleItem,
         direction: OwnerSelectionDirection = .next
     ) {
+        model.lifecycleStatus = "Preparing the selected Waste Basket photo for Quick Look…"
         let presentationID = quickLook.beginPresentation()
         Task { @MainActor in
             guard let url = await model.prepareLifecycleQuickLookURL(for: item) else {
@@ -869,8 +1116,11 @@ struct LifecycleView: View {
                         return false
                     }
                     return true
-                }
+                },
+                externalEditUnavailableReason: "Restore this photo before editing it.",
+                externalEditActions: model.quickLookExternalEditActions
             )
+            model.lifecycleStatus = "Quick Look opened for the selected Waste Basket photo."
         }
     }
 
@@ -893,7 +1143,7 @@ struct LifecycleView: View {
             state: item.state == "hidden"
                 ? "Recoverable"
                 : "Active global tombstone",
-            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • P put back • X delete selected recoverable • \(BackstageQuickLookDecisionRouter.shortcutHint) • Escape closes"
+            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • ⌘A select all shown • P put back • X delete selected recoverable • \(BackstageQuickLookDecisionRouter.shortcutHint) • Escape closes"
         )
     }
 
@@ -986,11 +1236,11 @@ struct LifecycleView: View {
                 }
                 Spacer()
                 Button("Refresh") { Task { await model.loadLifecycle() } }
-                    .disabled(model.isRunningLifecycle || isPreviewMode)
+                    .disabled(model.isPhotosMaintenanceActive || model.isRunningLifecycle || isPreviewMode)
                     .backstageHelp("Reload the private lifecycle ledger and current Waste Basket contents.")
                 Button("Put back") { Task { await model.restoreLifecycleSelection() } }
                     .disabled(
-                        model.isRunningLifecycle
+                        model.isPhotosMaintenanceActive || model.isRunningLifecycle
                             || model.lifecycleQueueing
                             || model.lifecycleRestoreQueueing
                             || model.selectedRecoverableLifecycleIDs.isEmpty
@@ -999,7 +1249,7 @@ struct LifecycleView: View {
                     .backstageHelp("Restore the selected recoverable items from the Waste Basket to their previous visible state.")
                 Button("Delete Selected", role: .destructive) { confirmingDeleteSelected = true }
                     .disabled(
-                        model.isRunningLifecycle
+                        model.isPhotosMaintenanceActive || model.isRunningLifecycle
                             || model.lifecycleQueueing
                             || model.lifecycleRestoreQueueing
                             || model.lifecycleRestorePendingActionID != nil
@@ -1010,7 +1260,7 @@ struct LifecycleView: View {
                     .backstageHelp("Review the explicit confirmation for changing only the selected recoverable items into global tombstones; active tombstones and unselected items are untouched.")
                 Button("Empty Waste Basket", role: .destructive) { confirmingEmpty = true }
                     .disabled(
-                        model.isRunningLifecycle
+                        model.isPhotosMaintenanceActive || model.isRunningLifecycle
                             || model.lifecycleQueueing
                             || model.lifecycleRestoreQueueing
                             || model.lifecycleRestorePendingActionID != nil
@@ -1124,11 +1374,14 @@ struct LifecycleView: View {
                     Button("Quick Look") {
                         openQuickLook(for: item)
                     }
-                    .disabled(model.isRunningLifecycle || isPreviewMode)
+                    .disabled(model.isPhotosMaintenanceActive || model.isRunningLifecycle || isPreviewMode)
                     .backstageHelp("Open this Waste Basket item in private read-only Quick Look without changing lifecycle state.")
                 }
                 .width(100)
             }
+            .focusable()
+            .focused($isLifecycleTableFocused)
+            .simultaneousGesture(TapGesture().onEnded { isLifecycleTableFocused = true })
             .background(
                 LifecycleTableScrollProbe(
                     position: lifecycleScrollPosition,
@@ -1148,6 +1401,7 @@ struct LifecycleView: View {
             }
             .onKeyPress(.space) {
                 guard !isPreviewMode else { return .handled }
+                if quickLook.isVisible { quickLook.dismiss(); return .handled }
                 guard model.selectedLifecycleIDs.count == 1 else {
                     model.lifecycleStatus = model.selectedLifecycleIDs.isEmpty
                         ? "Select one Waste Basket item before opening Quick Look."
@@ -1156,9 +1410,7 @@ struct LifecycleView: View {
                 }
                 guard let item = sortedLifecycleItems.first(where: {
                     model.selectedLifecycleIDs.contains($0.id)
-                }) else {
-                    return .ignored
-                }
+                }) else { return .handled }
                 openQuickLook(for: item)
                 return .handled
             }
@@ -1168,6 +1420,8 @@ struct LifecycleView: View {
             guard !isPreviewMode else { return }
             await model.loadLifecycle()
         }
+        .onAppear { quickLook.activate() }
+        .onDisappear { quickLook.deactivate() }
         .confirmationDialog(
             "Empty Waste Basket?",
             isPresented: $confirmingEmpty
@@ -1180,7 +1434,7 @@ struct LifecycleView: View {
             Button("Cancel", role: .cancel) { confirmingEmpty = false }
                 .backstageHelp("Close this confirmation and keep every recoverable item in the Waste Basket.")
         } message: {
-            Text("This changes recoverable Waste Basket entries into active global tombstones. Explicit tombstone restore remains a separate audited path.")
+            Text("This changes all \(model.lifecycleItems.filter { $0.state == "hidden" }.count.formatted()) current recoverable Waste Basket entries into active global tombstones, regardless of table selection. Explicit tombstone restore remains a separate audited path.")
         }
         .confirmationDialog(
             "Delete selected recoverable items?",
@@ -1291,6 +1545,8 @@ private struct ActivityView: View {
 @MainActor
 private struct FixtureWorkflowView: View {
     @ObservedObject var model: BackstageViewModel
+    @FocusState private var isAssetTableFocused: Bool
+    @StateObject private var quickLook = BackstageQuickLookCoordinator()
     @AppStorage(BackstagePanelPreferenceKey.fixturePlacementsExpanded)
     private var fixturePlacementsExpanded = false
 
@@ -1357,13 +1613,17 @@ private struct FixtureWorkflowView: View {
                         Button("Create root") {
                             Task { await model.createFixture(atRoot: true) }
                         }
-                        .disabled(model.fixtureName.isEmpty || model.isRunningFixture)
+                        .disabled(model.isPhotosMaintenanceActive || model.fixtureName.isEmpty || model.isRunningFixture)
                         .backstageHelp("Create a new top-level fixture using the entered name and optional template.")
                         Button("Rename") { Task { await model.renameFixture() } }
-                            .disabled(model.selectedFixtureID.isEmpty || model.fixtureName.isEmpty)
+                            .disabled(
+                                model.selectedFixtureID.isEmpty
+                                    || model.fixtureName.isEmpty
+                                    || model.isRunningFixture
+                            )
                             .backstageHelp("Rename the selected fixture to the value entered in the name field.")
                         Button("Archive / reopen") { Task { await model.toggleFixtureArchive() } }
-                            .disabled(model.selectedFixtureID.isEmpty)
+                            .disabled(model.isPhotosMaintenanceActive || model.selectedFixtureID.isEmpty || model.isRunningFixture)
                             .backstageHelp("Toggle the selected fixture between archived and active without deleting its history.")
                     }
                 }
@@ -1374,7 +1634,7 @@ private struct FixtureWorkflowView: View {
                     HStack {
                         TextField("Title, keyword, file, camera…", text: $model.fixtureSearch)
                         Button("Search") { Task { await model.searchFixtureAssets() } }
-                            .disabled(model.selectedFixtureID.isEmpty || model.isRunningFixture)
+                            .disabled(model.isPhotosMaintenanceActive || model.selectedFixtureID.isEmpty || model.isRunningFixture)
                             .backstageHelp("Search Owner for assets matching the entered title, keyword, filename, camera, or other indexed detail.")
                     }
                     Table(model.fixtureAssets, selection: $model.selectedFixtureAssetIDs) {
@@ -1383,6 +1643,18 @@ private struct FixtureWorkflowView: View {
                         TableColumn("Kind", value: \.mediaType)
                     }
                     .frame(minHeight: 140, idealHeight: 180, maxHeight: 220)
+                    .focusable()
+                    .focused($isAssetTableFocused)
+                    .simultaneousGesture(TapGesture().onEnded { isAssetTableFocused = true })
+                    .onKeyPress(.space) {
+                        if quickLook.isVisible { quickLook.dismiss(); return .handled }
+                        guard model.selectedFixtureAssetIDs.count == 1,
+                              let item = model.fixtureAssets.first(where: {
+                                  model.selectedFixtureAssetIDs.contains($0.id)
+                              }) else { return .handled }
+                        presentFixtureQuickLook(item)
+                        return .handled
+                    }
                     .overlay {
                         if model.isSearchingFixtureAssets && model.fixtureAssets.isEmpty {
                             ProgressView("Loading fixture candidates…")
@@ -1400,7 +1672,11 @@ private struct FixtureWorkflowView: View {
                         Button("Create stable culling snapshot") {
                             Task { await model.snapshotFixtureAssets() }
                         }
-                        .disabled(model.selectedFixtureAssetIDs.isEmpty || model.selectedFixtureID.isEmpty)
+                        .disabled(
+                            model.selectedFixtureAssetIDs.isEmpty
+                                || model.selectedFixtureID.isEmpty
+                                || model.isRunningFixture
+                        )
                         .backstageHelp("Create an immutable, ordered Culling snapshot from the currently selected candidate assets.")
                     }
                     ScrollView(.vertical) {
@@ -1558,12 +1834,13 @@ private struct FixtureWorkflowView: View {
                                         .disabled(
                                             model.selectedFixtureAssetIDs.isEmpty
                                                 || model.placementTargetFixtureIDs.isEmpty
+                                                || model.isRunningFixture
                                         )
                                         .backstageHelp("Add the selected assets to every selected target fixture using reversible placement records.")
                                         Button("Review placements") {
                                             Task { await model.loadFixturePlacements() }
                                         }
-                                        .disabled(model.selectedFixtureAssetIDs.isEmpty)
+                                        .disabled(model.isPhotosMaintenanceActive || model.selectedFixtureAssetIDs.isEmpty || model.isRunningFixture)
                                         .backstageHelp("Load the active and removed fixture relationships for the selected assets.")
                                     }
                                 }
@@ -1577,6 +1854,7 @@ private struct FixtureWorkflowView: View {
                                                 Button(fixture.name) {
                                                     Task { await model.movePlacement(placement.id, to: fixture.id) }
                                                 }
+                                                .disabled(model.isPhotosMaintenanceActive || model.isRunningFixture)
                                                 .backstageHelp("Move this asset's placement from \(placement.breadcrumbLabel) to \(fixture.name).")
                                             }
                                         }
@@ -1585,6 +1863,7 @@ private struct FixtureWorkflowView: View {
                                         Button(placement.isActive ? "Remove" : "Restore") {
                                             Task { await model.togglePlacement(placement) }
                                         }
+                                        .disabled(model.isPhotosMaintenanceActive || model.isRunningFixture)
                                         .backstageHelp(placement.isActive
                                             ? "Remove this reversible fixture placement without deleting the asset or its other relationships."
                                             : "Restore this previously removed fixture placement.")
@@ -1619,7 +1898,7 @@ private struct FixtureWorkflowView: View {
                                             Button(model.isReloadingFixturePools ? "Reloading…" : "Reload snapshots") {
                                                 Task { await model.loadFixturePools() }
                                             }
-                                            .disabled(model.isRunningFixtureSnapshotOperation)
+                                            .disabled(model.isPhotosMaintenanceActive || model.isRunningFixtureSnapshotOperation)
                                             .backstageHelp("Reload the selected fixture's saved immutable Culling snapshots.")
                                             Button(model.isOpeningFixturePool ? "Opening…" : "Open selected in Gallery") {
                                                 Task { await model.openSelectedFixturePool() }
@@ -1655,7 +1934,7 @@ private struct FixtureWorkflowView: View {
                                         Button(model.isOpeningFixturePool ? "Opening…" : "Open in Gallery") {
                                             Task { await model.openSelectedFixturePool() }
                                         }
-                                        .disabled(model.isRunningFixtureSnapshotOperation)
+                                        .disabled(model.isPhotosMaintenanceActive || model.isRunningFixtureSnapshotOperation)
                                         .backstageHelp("Open this selected snapshot as the active immutable Culling pool.")
                                         if model.isOpeningFixturePool {
                                             ProgressView()
@@ -1678,6 +1957,44 @@ private struct FixtureWorkflowView: View {
                 await model.loadFixturePools()
                 await model.loadFixtureConfiguration()
             }
+        }
+        .onAppear { quickLook.activate() }
+        .onDisappear { quickLook.deactivate() }
+    }
+
+    private func presentFixtureQuickLook(_ item: FixtureAsset) {
+        let presentation = quickLook.beginPresentation()
+        Task {
+            guard let url = await model.prepareMetadataQuickLookURL(
+                for: item.id, preferredIdentifier: item.photoLibraryIdentifier
+            ), quickLook.isCurrentPresentation(presentation) else { return }
+            quickLook.present(
+                urls: [url],
+                metadata: [BackstageQuickLookMetadata(
+                    assetID: item.id, filename: item.filename, title: item.title,
+                    keywords: item.keywords, locationLabel: item.locationLabel,
+                    capturedAt: item.capturedAt, cameraBody: item.cameraBody,
+                    lens: item.lens, focalLength: item.focalLength,
+                    rating: item.rating, color: item.color, state: "Fixture candidate",
+                    shortcutHint: "←/→/↑/↓ navigate • Space or Escape closes"
+                )],
+                presentation: presentation,
+                onShortcut: { shortcut, assetID in
+                    let delta: Int
+                    switch shortcut {
+                    case .previous, .previousRow: delta = -1
+                    case .next, .nextRow: delta = 1
+                    default: return false
+                    }
+                    let items = model.fixtureAssets
+                    guard let index = items.firstIndex(where: { $0.id == assetID }),
+                          items.indices.contains(index + delta) else { return true }
+                    let next = items[index + delta]
+                    model.selectedFixtureAssetIDs = [next.id]
+                    presentFixtureQuickLook(next)
+                    return true
+                }
+            )
         }
     }
 }
@@ -1735,9 +2052,10 @@ private struct AccessControlView: View {
                     }
                     HStack {
                         Button("Save person & access") { Task { await model.savePerson() } }
+                            .disabled(model.isRunningAccess)
                             .backstageHelp("Save the person's normalized identity and replace their direct group memberships with the selected set.")
                         Button("Disable", role: .destructive) { Task { await model.disablePerson() } }
-                            .disabled(model.selectedPersonID.isEmpty)
+                            .disabled(model.selectedPersonID.isEmpty || model.isRunningAccess)
                             .backstageHelp("Disable the selected person's access without deleting their audit history.")
                     }
                 }
@@ -1756,7 +2074,7 @@ private struct AccessControlView: View {
                             Button(group.isArchived ? "Archived" : "Archive") {
                                 Task { await model.archiveGroup(group.id) }
                             }
-                                .disabled(group.isArchived)
+                                .disabled(group.isArchived || model.isRunningAccess)
                                 .backstageHelp(group.isArchived
                                     ? "This group is already archived and cannot receive new direct membership changes."
                                     : "Archive this group while preserving its identity and access history.")
@@ -1772,7 +2090,11 @@ private struct AccessControlView: View {
                         Text("Real estate").tag("real_estate")
                     }
                     Button("Save group") { Task { await model.saveGroup() } }
-                        .disabled(model.groupID.isEmpty || model.groupName.isEmpty)
+                        .disabled(
+                            model.groupID.isEmpty
+                                || model.groupName.isEmpty
+                                || model.isRunningAccess
+                        )
                         .backstageHelp("Create or update the stable group ID, display label, and group kind entered above.")
                     Text("Usernames and emails are normalized by the Worker. Passwords remain case-sensitive and are never returned to this app.")
                         .font(.caption)
@@ -1854,7 +2176,7 @@ private struct MetadataGiveBackView: View {
                     Button("Sync now") {
                         Task { await model.syncPhotosIncrementally() }
                     }
-                    .disabled(model.isSyncingPhotos)
+                    .disabled(!model.canStartPhotosMaintenance)
                     .backstageHelp("Run one bounded incremental Photos synchronization now and classify metadata, appearance, missing, and returned changes.")
                     if model.isSyncingPhotos {
                         ProgressView().controlSize(.small)
@@ -1883,7 +2205,7 @@ private struct MetadataGiveBackView: View {
                     Button(model.equipmentBackfillReport?.remaining ?? 0 > 0 ? "Resume backfill" : "Start backfill") {
                         Task { await model.backfillPhotoEquipment() }
                     }
-                    .disabled(model.isBackfillingEquipment)
+                    .disabled(!model.canStartPhotosMaintenance)
                     .backstageHelp("Continue through repeated 25-photo checkpoints until the equipment backfill finishes or you choose Stop safely.")
                     if model.isBackfillingEquipment {
                         Button("Stop safely") {
@@ -1901,6 +2223,7 @@ private struct MetadataGiveBackView: View {
                                 )
                             }
                         }
+                        .disabled(!model.canStartPhotosMaintenance)
                         .backstageHelp("Requeue photos that were unavailable or failed in earlier equipment passes, then process the next 25.")
                     }
                     BackstageFeedbackView(
@@ -1943,12 +2266,16 @@ private struct MetadataGiveBackView: View {
                     Button("Save title, caption & keywords") {
                         Task { await model.updatePhotoMetadata() }
                     }
+                    .disabled(model.isMetadataReviewOperationInProgress)
                     .backstageHelp("Save the entered title, caption, and keywords as an audited, reversible Owner metadata edit.")
                     Button("Undo last change") {
                         Task { await model.undoLastMetadataChange() }
                     }
                     .keyboardShortcut("z", modifiers: .command)
-                    .disabled(model.metadataHistory.isEmpty)
+                    .disabled(
+                        model.metadataHistory.isEmpty
+                            || model.isMetadataReviewOperationInProgress
+                    )
                     .backstageHelp("Reverse the most recent metadata edit or blacklist replacement made during this session.")
                     if !model.metadataHistory.isEmpty {
                         Text("\(model.metadataHistory.count) reversible change\(model.metadataHistory.count == 1 ? "" : "s")")
@@ -1961,9 +2288,10 @@ private struct MetadataGiveBackView: View {
                     Button("Replace blacklist") {
                         Task { await model.saveMetadataBlacklist() }
                     }
+                    .disabled(model.isMetadataReviewOperationInProgress)
                     .backstageHelp("Replace the canonical metadata keyword blacklist with the normalized terms entered here.")
                 }
-                BackstageFeedbackView(message: model.metadataReviewStatus)
+                BackstageFeedbackView(message: model.metadataReviewStatus, isWorking: model.isRunningMetadataReview)
             }
             Section("OpenAI title & keyword proposal ladder") {
                 Text("Add as many ordered rungs as needed. Each attempt advances through the saved order; every rung always receives a bounded JPEG preview.")
@@ -2009,7 +2337,11 @@ private struct MetadataGiveBackView: View {
                     Button("Save ladder") {
                         Task { await model.saveMetadataModelLadder() }
                     }
-                    .disabled(model.metadataModelLadderValidation != nil || model.isSavingMetadataModelLadder)
+                    .disabled(
+                        model.metadataModelLadderValidation != nil
+                            || model.isSavingMetadataModelLadder
+                            || model.isMetadataReviewOperationInProgress
+                    )
                     .backstageHelp("Save the selected OpenAI title and keyword proposal ladder through the audited Owner action.")
                     BackstageFeedbackView(
                         message: model.metadataModelLadderStatus,
@@ -2026,14 +2358,14 @@ private struct MetadataGiveBackView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Section("Verified Apple Photos give-back") {
+            Section("Apple Photos Give Back · Expo") {
                 LabeledContent(
                     "Current fixture",
                     value: model.selectedFixtureBreadcrumb.isEmpty
                         ? "Unavailable"
                         : model.selectedFixtureBreadcrumb
                 )
-                Text("Approved canonical title, keywords, rating, color, and PBE:Approved are global. Tombstones receive PBE:Tombstone. Fixture Pick/Hide state is never written to Photos. Preview is read-only; Commit is a separate Worker-authorized action through the signed connector.")
+                Text("Give Back is exclusive to Expo. It writes Expo’s approved title and keywords, plus rating and color, to Apple Photos. Other fixtures keep their own metadata and image choices. Preview shows the changes before you commit.")
                     .foregroundStyle(.secondary)
                 LabeledContent("Write scope", value: model.metadataGiveBackScopeDescription)
                 Text("Enter an exact Asset ID in the Title, caption, and keywords section to limit both Preview and Commit to that one item. Leave it blank only when the entire current fixture is intended.")
@@ -2043,17 +2375,24 @@ private struct MetadataGiveBackView: View {
                     Button("Preview changes") {
                         Task { await model.planMetadataGiveBack() }
                     }
-                    .disabled(model.isRunningMetadata)
+                    .disabled(model.isMetadataReviewOperationInProgress || !model.metadataGiveBackAllowed)
                     .backstageHelp("Build a read-only plan of eligible Apple Photos metadata changes without writing anything.")
                     Button("Commit & verify") {
                         showingCommitConfirmation = true
                     }
-                    .disabled(model.isRunningMetadata || !model.metadataGiveBackCommitReady)
+                    .disabled(
+                        model.isMetadataReviewOperationInProgress
+                            || !model.metadataGiveBackCommitReady
+                    )
                     .backstageHelp("Review the separate confirmation for writing the currently planned approved metadata to Apple Photos.")
                     Button("Retry failed only") {
                         Task { await model.retryMetadataFailures() }
                     }
-                    .disabled(model.isRunningMetadata || (model.metadataReport?.failed.isEmpty ?? true))
+                    .disabled(
+                        model.isMetadataReviewOperationInProgress
+                            || (model.metadataReport?.failed.isEmpty ?? true)
+                            || !model.metadataGiveBackAllowed
+                    )
                     .backstageHelp("Retry only the independently failed assets from the most recent metadata give-back receipt.")
                     if model.isRunningMetadata {
                         ProgressView().controlSize(.small)
@@ -2121,6 +2460,11 @@ private struct MetadataGiveBackView: View {
             .clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
+        .focusable()
+        .onKeyPress(.space) {
+            openMetadataQuickLook(assetID: assetID, title: title, keywords: keywords)
+            return .handled
+        }
         .accessibilityLabel(
             "Open preview for \(title.isEmpty ? assetID : title)"
         )
@@ -2139,6 +2483,7 @@ private struct MetadataGiveBackView: View {
         title: String,
         keywords: [String]
     ) {
+        model.metadataReviewStatus = "Preparing the selected Metadata photo for Quick Look…"
         let presentationID = quickLook.beginPresentation()
         Task {
             let source = model.cullingAssets.first(where: { $0.id == assetID })
@@ -2190,8 +2535,22 @@ private struct MetadataGiveBackView: View {
                         model: model,
                         coordinator: quickLook
                     )
-                }
+                },
+                externalEditors: model.availableExternalEditors,
+                externalEditUnavailableReason: model.externalEdit.activeJob == nil
+                    ? nil
+                    : "Finish or cancel the current external edit first.",
+                onExternalEdit: { currentAssetID, editor in
+                    quickLook.dismiss()
+                    model.requestExternalEdit(with: editor, assetIDs: [currentAssetID])
+                },
+                onChooseExternalEditor: { currentAssetID in
+                    quickLook.dismiss()
+                    model.chooseExternalEditor(for: [currentAssetID])
+                },
+                externalEditActions: model.quickLookExternalEditActions
             )
+            model.metadataReviewStatus = "Quick Look opened for the selected Metadata photo."
         }
     }
 }

@@ -2,6 +2,8 @@ import tempfile
 import unittest
 import json
 import hashlib
+import sqlite3
+import time
 import subprocess
 from pathlib import Path
 import sys
@@ -211,6 +213,17 @@ class FixturePipelineTest(unittest.TestCase):
                 """
             )
             connection.commit()
+
+    def test_visual_only_request_does_not_queue_metadata_and_undo_restores(self):
+        root = create_fixture(self.root, "Visual", fixture_id="visual")
+        set_fixture_asset_state(self.root, root["fixtureId"], ["asset-1"], "picked")
+        result = apply_fixture_review_action(self.root, "visual", ["asset-1"], "request-ai", visual_ai_reasons=["contrast"])
+        item = fixture_review_window(self.root, "visual")["items"][0]
+        self.assertEqual(item["visualAIRequest"]["reasons"], ["contrast"])
+        self.assertEqual(item["editorialState"], "unreviewed")
+        self.assertEqual(item["aiReasons"], [])
+        undo_fixture_review_action(self.root, result["operationId"])
+        self.assertEqual(fixture_review_window(self.root, "visual")["items"][0]["visualAIRequest"], {})
 
     def test_country_review_is_peer_metadata_but_writes_fail_closed_until_identity_receipt(self):
         root = create_fixture(self.root, "Root", fixture_id="root")
@@ -696,6 +709,43 @@ class FixturePipelineTest(unittest.TestCase):
         self.assertEqual(backfilled["summary"]["undecided"], 2)
         self.assertEqual(backfilled["summary"]["picked"], 1)
         self.assertFalse(backfilled["hasNext"])
+
+    def test_culling_window_filters_inclusive_dates_and_displayed_megapixels(self):
+        fixture = create_fixture(self.root, "Root", fixture_id="root")
+
+        by_day = fixture_culling_window(
+            self.root,
+            fixture["fixtureId"],
+            view="all-active",
+            date_from="2026-07-15",
+            date_to="2026-07-15",
+        )
+        self.assertEqual(
+            [item["assetId"] for item in by_day["items"]],
+            ["asset-2", "asset-1"],
+        )
+        self.assertEqual(by_day["summary"]["universe"], 2)
+
+        equal_mp = fixture_culling_window(
+            self.root,
+            fixture["fixtureId"],
+            view="all-active",
+            megapixel_comparison="eq",
+            megapixel_value=24,
+        )
+        self.assertEqual([item["assetId"] for item in equal_mp["items"]], ["asset-1"])
+        self.assertEqual(equal_mp["summary"]["universe"], 1)
+
+        combined = fixture_culling_window(
+            self.root,
+            fixture["fixtureId"],
+            view="all-active",
+            date_from="2026",
+            date_to="2026",
+            megapixel_comparison="gte",
+            megapixel_value=24,
+        )
+        self.assertEqual([item["assetId"] for item in combined["items"]], ["asset-1"])
 
     def test_culling_and_review_keep_photos_keywords_and_expose_location_separately(self):
         upsert_assets(self.root, [{
@@ -1322,6 +1372,10 @@ class FixturePipelineTest(unittest.TestCase):
             proposal_available_only=True,
         )
         self.assertTrue(available["proposalAvailableOnly"])
+        self.assertEqual(available["summary"]["availableProposals"], 2)
+        last_page = fixture_review_window(self.root, root["fixtureId"], proposal_available_only=True, offset=1, limit=1)
+        self.assertEqual(last_page["summary"]["availableProposals"], 2)
+        self.assertEqual(last_page["count"], 1)
         self.assertEqual(
             [item["assetId"] for item in available["items"]],
             ["asset-1", "asset-2"],
@@ -1363,6 +1417,145 @@ class FixturePipelineTest(unittest.TestCase):
             media_filters=[],
         )
         self.assertEqual(empty["summary"]["total"], 0)
+        self.assertEqual(empty["items"], [])
+
+    def test_review_approved_awaits_current_version_upload(self):
+        create_fixture(self.root, "Pending", fixture_id="pending-upload")
+        set_fixture_asset_state(self.root, "pending-upload", ["asset-1", "asset-2"], "picked")
+        apply_fixture_review_action(self.root, "pending-upload", ["asset-1", "asset-2"], "approve")
+        with connect(self.root) as conn:
+            conn.execute("INSERT INTO asset_source_versions(version_id,asset_id,source_exists,state,created_at) VALUES ('original-1','asset-1',1,'approved','2026-01-01T00:00:00Z')")
+            conn.execute("UPDATE asset_delivery_state SET delivery_state='live',source_version_hash=(SELECT version_id FROM asset_source_versions WHERE asset_id='asset-1' AND source_exists=1 ORDER BY created_at DESC,version_id DESC LIMIT 1) WHERE asset_id='asset-1'")
+        pending = fixture_review_window(self.root, "pending-upload", state_filters=["picked", "approved"])
+        self.assertEqual([x["assetId"] for x in pending["items"]], ["asset-2"])
+        self.assertEqual([x["assetId"] for x in fixture_review_window(self.root, "pending-upload", state_filters=["uploaded"])["items"]], [])
+        excluded = fixture_review_window(self.root, "pending-upload", state_filters=["picked", "uploaded"], limit=1)
+        self.assertEqual(excluded["items"], [])
+        self.assertEqual(excluded["summary"]["total"], 0)
+        self.assertFalse(excluded["hasNext"])
+        both = fixture_review_window(self.root, "pending-upload", state_filters=["approved", "uploaded"], limit=1)
+        self.assertEqual(both["summary"]["total"], 2)
+        self.assertTrue(both["hasNext"])
+        with connect(self.root) as conn:
+            conn.execute("INSERT INTO asset_source_versions(version_id,asset_id,rendered_fingerprint,source_exists,state,created_at) VALUES ('new-edit','asset-1','edited-bytes',1,'approved','2099-01-01T00:00:00Z')")
+        newer = fixture_review_window(self.root, "pending-upload", state_filters=["approved"])
+        self.assertEqual(newer["summary"]["total"], 2)
+        self.assertEqual(next(x for x in newer["items"] if x["assetId"] == "asset-1")["deliveryState"], "needs-upload")
+        self.assertEqual(fixture_review_window(self.root, "pending-upload", state_filters=["uploaded"])["items"], [])
+        with connect(self.root) as conn:
+            conn.execute("UPDATE asset_delivery_state SET source_version_hash='new-edit' WHERE asset_id='asset-1'")
+        self.assertEqual(fixture_review_window(self.root, "pending-upload", state_filters=["approved"])["summary"]["total"], 1)
+
+    def test_uploaded_status_is_inclusive_and_fixture_scoped(self):
+        root = create_fixture(self.root, "Root", fixture_id="root")
+        set_fixture_asset_state(self.root, root["fixtureId"], ["asset-1", "asset-2"], "picked")
+        child = create_fixture(self.root, "Child", parent_fixture_id=root["fixtureId"], fixture_id="child")
+        set_fixture_asset_state(self.root, child["fixtureId"], ["asset-1"], "hidden")
+        set_fixture_asset_state(self.root, child["fixtureId"], ["asset-2"], "picked")
+        with connect(self.root) as connection:
+            connection.executemany(
+                "INSERT INTO asset_source_versions(version_id,asset_id,source_exists,state,created_at) VALUES (?,?,1,'approved','2026-01-01T00:00:00Z')",
+                [("original-1", "asset-1"), ("original-3", "asset-3")],
+            )
+            connection.execute("UPDATE asset_delivery_state SET delivery_state = 'live', source_version_hash=(SELECT version_id FROM asset_source_versions WHERE asset_id=asset_delivery_state.asset_id AND source_exists=1 ORDER BY created_at DESC,version_id DESC LIMIT 1) WHERE asset_id IN ('asset-1', 'asset-3')")
+            connection.commit()
+        for filters, expected in [(["uploaded"], {"asset-1"}),
+                                  (["uploaded", "picked"], {"asset-1", "asset-2"}),
+                                  (["uploaded", "hidden"], {"asset-1"})]:
+            gallery = fixture_culling_window(self.root, child["fixtureId"], views=filters)
+            self.assertEqual({item["assetId"] for item in gallery["items"]}, expected)
+            self.assertEqual(gallery["summary"]["filtered"], len(expected))
+            self.assertEqual(gallery["summary"]["universe"], 2)
+            self.assertEqual(gallery["summary"]["uploaded"], 1)
+            review = fixture_review_window(self.root, child["fixtureId"], state_filters=filters)
+            review_expected = expected if "hidden" in filters else expected - {"asset-1"}
+            self.assertEqual({item["assetId"] for item in review["items"]}, review_expected)
+            self.assertEqual(review["summary"]["total"], len(review_expected))
+        set_fixture_asset_state(self.root, child["fixtureId"], ["asset-1"], "undecided")
+        unpicked_live = fixture_review_window(self.root, child["fixtureId"], state_filters=["uploaded"])
+        self.assertEqual([item["assetId"] for item in unpicked_live["items"]], ["asset-1"])
+        with connect(self.root) as connection:
+            self.assertEqual(connection.execute("SELECT delivery_state FROM asset_delivery_state WHERE asset_id = 'asset-1'").fetchone()[0], "live")
+            self.assertEqual(connection.execute("SELECT placement_state FROM fixture_asset_decisions WHERE fixture_id = 'child' AND asset_id = 'asset-1'").fetchone()[0], "undecided")
+
+    def test_uploaded_without_approval_requires_current_version_and_is_read_only(self):
+        root = create_fixture(self.root, "Root", fixture_id="root-upload-audit")
+        set_fixture_asset_state(
+            self.root,
+            root["fixtureId"],
+            ["asset-1", "asset-3"],
+            "picked",
+        )
+        set_fixture_asset_state(
+            self.root,
+            root["fixtureId"],
+            ["asset-2"],
+            "hidden",
+        )
+        apply_fixture_review_action(
+            self.root,
+            root["fixtureId"],
+            ["asset-1"],
+            "approve",
+        )
+        with connect(self.root) as connection:
+            connection.execute(
+                "UPDATE asset_editorial_state SET editorial_state = 'approved' WHERE asset_id = 'asset-2'"
+            )
+            connection.executemany(
+                """
+                INSERT INTO asset_source_versions(version_id, asset_id, created_at)
+                VALUES (?, ?, '2026-01-01T00:00:00Z')
+                """,
+                [(f"version-{asset_id}", asset_id) for asset_id in ("asset-1", "asset-2", "asset-3")],
+            )
+            connection.executemany(
+                """
+                UPDATE asset_delivery_state
+                SET delivery_state = 'live', source_version_hash = ?
+                WHERE asset_id = ?
+                """,
+                [(f"version-{asset_id}", asset_id) for asset_id in ("asset-1", "asset-2", "asset-3")],
+            )
+            connection.commit()
+        database_path = self.root / "assets" / "owner-actions" / "Owner.sqlite"
+        before = database_path.read_bytes()
+
+        audit = fixture_culling_window(
+            self.root,
+            root["fixtureId"],
+            view="uploaded-without-approval",
+            limit=1,
+        )
+        self.assertEqual(audit["summary"]["filtered"], 2)
+        self.assertEqual(audit["count"], 1)
+        self.assertTrue(audit["hasNext"])
+        second = fixture_culling_window(
+            self.root,
+            root["fixtureId"],
+            view="uploaded-without-approval",
+            offset=1,
+            limit=1,
+        )
+        self.assertEqual(
+            {audit["items"][0]["assetId"], second["items"][0]["assetId"]},
+            {"asset-2", "asset-3"},
+        )
+        self.assertEqual(database_path.read_bytes(), before)
+
+        with connect(self.root) as connection:
+            connection.execute(
+                "UPDATE asset_delivery_state SET source_version_hash = 'stale' WHERE asset_id = 'asset-2'"
+            )
+            connection.execute(
+                "UPDATE sidecar_decisions SET pick_state = 'hidden' WHERE asset_id = 'asset-3'"
+            )
+            connection.commit()
+        empty = fixture_culling_window(
+            self.root,
+            root["fixtureId"],
+            view="uploaded-without-approval",
+        )
         self.assertEqual(empty["items"], [])
 
     def test_review_state_filters_are_independent_and_server_backed(self):
@@ -2007,6 +2200,40 @@ class FixturePipelineTest(unittest.TestCase):
                 (proposal_id,),
             ).fetchone()[0]
         self.assertEqual(accepted, "accepted")
+
+    def test_ai_status_does_not_wait_for_writer_or_initialize_schema(self):
+        self.seed_active_ai_run()
+        writer = sqlite3.connect(self.root / "assets/owner-actions/Owner.sqlite")
+        try:
+            for worker_state in (True, None):
+                with self.subTest(worker_state=worker_state):
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("UPDATE asset_ai_runs SET proposed_count = 99 WHERE run_id = 'run-orphan'")
+                    started = time.monotonic()
+                    with patch("fixture_pipeline._ai_worker_process_alive", return_value=worker_state), patch(
+                        "fixture_pipeline.connect", side_effect=AssertionError("Status opened a schema-writing connection")
+                    ):
+                        status = ai_run_status(self.root)
+                    self.assertLess(time.monotonic() - started, 1)
+                    self.assertTrue(status["active"])
+                    self.assertEqual(status["run"]["proposed"], 1)
+                    self.assertEqual(status["ready"], 1)
+                    writer.rollback()
+            writer.execute("UPDATE asset_ai_runs SET status = 'completed' WHERE run_id = 'run-orphan'")
+            writer.commit()
+            writer.execute("BEGIN IMMEDIATE")
+            with patch("fixture_pipeline.connect", side_effect=AssertionError("Idle status requested a writer")):
+                self.assertFalse(ai_run_status(self.root)["active"])
+        finally:
+            writer.rollback()
+            writer.close()
+
+    def test_ai_status_rechecks_orphan_liveness_before_recovery(self):
+        self.seed_active_ai_run()
+        with patch("fixture_pipeline._ai_worker_process_alive", side_effect=[False, True]):
+            status = ai_run_status(self.root)
+        self.assertTrue(status["active"])
+        self.assertEqual(status["run"]["proposed"], 1)
 
     def test_ai_status_reconciles_dead_cancelled_worker_and_preserves_proposals(self):
         self.seed_active_ai_run(cancel_requested=True)

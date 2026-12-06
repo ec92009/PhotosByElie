@@ -99,8 +99,10 @@ worktree, fetch `refs/heads/release/backstage`, inspect its divergence from the
 reviewed commit, and update it with an ordinary non-force push only when the
 existing remote tip is an ancestor of the reviewed commit. Verify the exact
 remote tip with `git ls-remote origin refs/heads/release/backstage`, then build
-and sign from the reviewed commit. Never force-push or rewrite the canonical
-release branch to reconcile divergence. The public PBE web release remains a
+and sign from the reviewed commit. `build-app.zsh` verifies that `HEAD` is that
+recorded commit and the complete worktree is clean both before compilation and
+again before replacing the build-owned app output. Never force-push or rewrite
+the canonical release branch to reconcile divergence. The public PBE web release remains a
 separate release boundary and is not changed by this Backstage process.
 
 After that explicit source promotion and signed build, publish with:
@@ -111,22 +113,30 @@ scripts/publish_backstage_release.zsh \
   --release-notes 'Short operator-facing summary'
 ```
 
+For this single-operator app, source-ready Backstage changes normally continue
+through this compile, sign, source-promotion, and publication path in the same
+work cycle. Pause only for a concrete failing check or unavailable release
+dependency. Installation and live UI acceptance are still separate evidence
+and must be reported truthfully.
+
 Use `--dry-run` to perform the complete local archive and manifest validation
 without changing Cloudflare. The dry run still checks canonical remote source
 reachability. Publication keeps versioned archives immutable, verifies the
 uploaded bytes, preserves the previous manifest—including its source commit
 and ref—for rollback, and updates `latest.json` only as the final write.
 
-**Download and verify** writes a unique archive below the app cache and checks
+When the automatic manifest check finds a newer compatible release, Backstage
+immediately downloads it into a unique directory below the app cache and checks
 the declared byte count, SHA-256, stable bundle identity, version/build, team,
 signing authority, and designated requirement without changing the installed
-app. A verified archive can be revealed in Finder for inspection. Choosing
-**Install verified update** immediately enters the separate guarded installer;
-there is no second confirmation dialog. The installer repeats release and
-signing checks, stages the complete app, preserves the incumbent signed app for
-rollback, and atomically replaces only the canonical app bundle. It does not
-relaunch or terminate the current process; **Quit and open installed
-Backstage** remains a separate action after installation. Neither path changes
+app. Concurrent checks cannot start a duplicate download. Choosing **Install
+and run new version** immediately enters the separate guarded installer; there
+is no Finder review step, second confirmation dialog, or follow-up launch
+button. The installer repeats release and signing checks, stages the complete
+app, preserves the incumbent signed app for rollback, atomically replaces only
+the canonical app bundle, launches that replacement, and closes the older copy
+only after macOS confirms the new process started. If launch fails, the old copy
+stays open and reports the canonical recovery path. Neither path changes
 Photos permission, connector enrollment, Keychain credentials, Owner SQLite,
 fixtures, catalog, or publication state. If the endpoint is not configured,
 the release is a downgrade/incompatible, or verification fails, the workspace

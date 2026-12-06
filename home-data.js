@@ -144,7 +144,7 @@ window.photosByElieHomeData = {
     "title": "Spain",
     "description": "Saturn Lightroom archive selections prepared from the Camera source.",
     "accent": "spain-gallery",
-    "count": 3078,
+    "count": 2955,
     "href": "./gallery.html?gallery=spain",
     "photos": [
       {

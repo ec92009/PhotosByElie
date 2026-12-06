@@ -8,9 +8,11 @@ for culling and editorial decisions.
 
 from __future__ import annotations
 
+import calendar
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -33,7 +35,14 @@ DESTINATIONS = {"r2", "apple_photos", "archive"}
 FIXTURE_PLACEMENT_STATES = {"undecided", "picked", "hidden"}
 FIXTURE_ELIGIBILITY_STATES = {"active", "dormant"}
 FIXTURE_STATE_MIGRATION_ID = "fixture-state-v1"
-CULLING_VIEWS = {"undecided", "picked", "hidden", "all-active"}
+CULLING_VIEWS = {
+    "undecided",
+    "picked",
+    "hidden",
+    "uploaded",
+    "uploaded-without-approval",
+    "all-active",
+}
 EDITORIAL_STATES = {"unreviewed", "requesting-ai", "proposed", "approved"}
 DELIVERY_STATES = {"not-ready", "needs-upload", "uploading", "live", "failed"}
 REVIEW_MODES = {"backfill", "full"}
@@ -340,6 +349,108 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_source_versions_fingerprints
           ON asset_source_versions(asset_id, metadata_fingerprint, rendered_fingerprint);
 
+        CREATE TABLE IF NOT EXISTS external_edit_jobs (
+          job_id TEXT PRIMARY KEY,
+          fixture_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('edit', 'create')),
+          state TEXT NOT NULL CHECK(state IN ('preparing', 'editing', 'returned', 'cancelled', 'failed')),
+          editor_name TEXT NOT NULL,
+          editor_bundle_id TEXT NOT NULL DEFAULT '',
+          editor_application_path TEXT NOT NULL,
+          working_directory TEXT NOT NULL,
+          destination_asset_id TEXT NOT NULL DEFAULT '',
+          returned_file_path TEXT NOT NULL DEFAULT '',
+          returned_source_version_id TEXT NOT NULL DEFAULT '',
+          error_text TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_external_edit_one_active
+          ON external_edit_jobs((1)) WHERE state IN ('preparing', 'editing');
+
+        CREATE TABLE IF NOT EXISTS external_edit_job_sources (
+          job_id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          asset_id TEXT NOT NULL,
+          source_version_id TEXT NOT NULL DEFAULT '',
+          photo_library_identifier TEXT NOT NULL,
+          original_filename TEXT NOT NULL DEFAULT '',
+          exported_relative_path TEXT NOT NULL DEFAULT '',
+          checksum_sha256 TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY(job_id, position),
+          FOREIGN KEY(job_id) REFERENCES external_edit_jobs(job_id) ON DELETE CASCADE,
+          FOREIGN KEY(asset_id) REFERENCES sidecar_assets(asset_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS external_edit_asset_locks (
+          asset_id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('source', 'destination')),
+          acquired_at TEXT NOT NULL,
+          FOREIGN KEY(asset_id) REFERENCES sidecar_assets(asset_id),
+          FOREIGN KEY(job_id) REFERENCES external_edit_jobs(job_id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_external_edit_asset_locks_job
+          ON external_edit_asset_locks(job_id, asset_id);
+
+        CREATE TABLE IF NOT EXISTS external_edit_returns (
+          return_id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL UNIQUE,
+          destination_asset_id TEXT NOT NULL,
+          source_version_id TEXT NOT NULL UNIQUE,
+          file_path TEXT NOT NULL,
+          checksum_sha256 TEXT NOT NULL,
+          byte_count INTEGER NOT NULL CHECK(byte_count > 0),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(job_id) REFERENCES external_edit_jobs(job_id),
+          FOREIGN KEY(destination_asset_id) REFERENCES sidecar_assets(asset_id),
+          FOREIGN KEY(source_version_id) REFERENCES asset_source_versions(version_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS external_edit_return_queue (
+          return_id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL UNIQUE,
+          fixture_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('edit', 'create')),
+          file_path TEXT NOT NULL,
+          checksum_sha256 TEXT NOT NULL,
+          byte_count INTEGER NOT NULL CHECK(byte_count > 0),
+          state TEXT NOT NULL CHECK(state IN ('pending', 'resolved')),
+          decision TEXT NOT NULL DEFAULT '' CHECK(decision IN ('', 'keep-original', 'replace-original', 'keep-both')),
+          destination_asset_id TEXT NOT NULL DEFAULT '',
+          source_version_id TEXT NOT NULL DEFAULT '',
+          error_text TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          decided_at TEXT,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY(job_id) REFERENCES external_edit_jobs(job_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_external_edit_return_queue_fixture
+          ON external_edit_return_queue(fixture_id, state, created_at, return_id);
+
+        CREATE TABLE IF NOT EXISTS external_edit_return_events (
+          event_id TEXT PRIMARY KEY,
+          return_id TEXT NOT NULL,
+          action TEXT NOT NULL CHECK(action IN ('keep-original', 'replace-original', 'keep-both')),
+          destination_asset_id TEXT NOT NULL DEFAULT '',
+          source_version_id TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(return_id) REFERENCES external_edit_return_queue(return_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS external_edit_lineage (
+          child_source_version_id TEXT NOT NULL,
+          parent_position INTEGER NOT NULL,
+          parent_asset_id TEXT NOT NULL,
+          parent_source_version_id TEXT NOT NULL DEFAULT '',
+          job_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY(child_source_version_id, parent_position),
+          FOREIGN KEY(child_source_version_id) REFERENCES asset_source_versions(version_id),
+          FOREIGN KEY(parent_asset_id) REFERENCES sidecar_assets(asset_id),
+          FOREIGN KEY(job_id) REFERENCES external_edit_jobs(job_id)
+        );
+
         CREATE TABLE IF NOT EXISTS asset_sync_state (
           asset_id TEXT PRIMARY KEY,
           photos_asset_id TEXT NOT NULL DEFAULT '',
@@ -457,6 +568,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
           cancel_requested INTEGER NOT NULL DEFAULT 0,
           actions_json TEXT NOT NULL DEFAULT '[]',
           error_text TEXT NOT NULL DEFAULT '',
+          worker_pid INTEGER,
+          worker_token TEXT NOT NULL DEFAULT '',
+          heartbeat_at TEXT,
+          recovery_state TEXT NOT NULL DEFAULT '',
+          recovery_reason TEXT NOT NULL DEFAULT '',
+          recovery_checked_at TEXT,
           created_at TEXT NOT NULL,
           completed_at TEXT,
           updated_at TEXT NOT NULL
@@ -726,6 +843,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(asset_editorial_state)").fetchall()
     }
+    if "visual_ai_request_json" not in editorial_columns:
+        conn.execute("ALTER TABLE asset_editorial_state ADD COLUMN visual_ai_request_json TEXT NOT NULL DEFAULT '{}'")
     if "ai_preview_path" not in editorial_columns:
         conn.execute(
             "ALTER TABLE asset_editorial_state ADD COLUMN ai_preview_path TEXT NOT NULL DEFAULT ''"
@@ -758,6 +877,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         "remaining_count": "ALTER TABLE r2_reconciliation_runs ADD COLUMN remaining_count INTEGER NOT NULL DEFAULT 0",
         "cancel_requested": "ALTER TABLE r2_reconciliation_runs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0",
         "actions_json": "ALTER TABLE r2_reconciliation_runs ADD COLUMN actions_json TEXT NOT NULL DEFAULT '[]'",
+        "worker_pid": "ALTER TABLE r2_reconciliation_runs ADD COLUMN worker_pid INTEGER",
+        "worker_token": "ALTER TABLE r2_reconciliation_runs ADD COLUMN worker_token TEXT NOT NULL DEFAULT ''",
+        "heartbeat_at": "ALTER TABLE r2_reconciliation_runs ADD COLUMN heartbeat_at TEXT",
+        "recovery_state": "ALTER TABLE r2_reconciliation_runs ADD COLUMN recovery_state TEXT NOT NULL DEFAULT ''",
+        "recovery_reason": "ALTER TABLE r2_reconciliation_runs ADD COLUMN recovery_reason TEXT NOT NULL DEFAULT ''",
+        "recovery_checked_at": "ALTER TABLE r2_reconciliation_runs ADD COLUMN recovery_checked_at TEXT",
     }.items():
         if column not in reconciliation_columns:
             conn.execute(ddl)
@@ -840,6 +965,8 @@ def connect(repo_root: Path, db_path: Path | None = None) -> sqlite3.Connection:
             try:
                 owner_state_db.ensure_schema(conn)
                 ensure_schema(conn)
+                from public_access_verification import ensure_schema as ensure_public_access_schema
+                ensure_public_access_schema(conn)
                 conn.commit()
             except Exception:
                 conn.close()
@@ -1467,15 +1594,24 @@ def fixture_culling_window(
     media_types: Iterable[Any] | None = None,
     ratings: Iterable[Any] | None = None,
     colors: Iterable[Any] | None = None,
+    date_from: str = "",
+    date_to: str = "",
+    megapixel_comparison: str = "",
+    megapixel_value: Any = None,
+    raw_backing_only: bool = False,
 ) -> dict[str, Any]:
     """Query one fixture's complete effective universe without materializing ID lists."""
     clean_view = str(view or "undecided").strip().casefold()
     if clean_view not in CULLING_VIEWS:
-        raise ValueError("culling view must be undecided, picked, hidden, or all-active")
+        raise ValueError(
+            "culling view must be undecided, picked, hidden, uploaded, "
+            "uploaded-without-approval, or all-active"
+        )
     clean_views = {
         str(value or "").strip().casefold()
         for value in (views or [])
-        if str(value or "").strip().casefold() in {"undecided", "picked", "hidden"}
+        if str(value or "").strip().casefold()
+        in {"undecided", "picked", "hidden", "uploaded", "uploaded-without-approval"}
     }
     if not clean_views:
         clean_views = (
@@ -1522,6 +1658,23 @@ def fixture_culling_window(
             """,
             "COALESCE(global_decision.pick_state, '') <> 'hidden'",
         ]
+        if raw_backing_only:
+            predicates.append(
+                """
+                (
+                  upper(COALESCE(json_extract(a.raw_json, '$.resourceFormat'), '')) = 'RAW'
+                  OR upper(COALESCE(json_extract(a.raw_json, '$.preferredResourceFormat'), '')) = 'RAW'
+                  OR EXISTS (
+                    SELECT 1 FROM json_each(COALESCE(json_extract(a.raw_json, '$.resourceFormats'), '[]')) format
+                    WHERE upper(trim(format.value)) = 'RAW'
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM json_each(COALESCE(json_extract(a.raw_json, '$.resources'), '[]')) resource
+                    WHERE upper(trim(json_extract(resource.value, '$.format'))) = 'RAW'
+                  )
+                )
+                """
+            )
         # Culling is a still-photo source workflow. Snapshot that still-only
         # universe before any interactive status/rating/color/search filter.
         universe_predicates = list(predicates)
@@ -1554,6 +1707,32 @@ def fixture_culling_window(
             placeholders = ",".join("?" for _ in clean_colors)
             predicates.append(f"COALESCE(global_decision.color, '') IN ({placeholders})")
             params.extend(sorted(clean_colors))
+        clean_date_from = _normalized_culling_date(date_from, end_of_range=False)
+        clean_date_to = _normalized_culling_date(date_to, end_of_range=True)
+        if clean_date_from and clean_date_to and clean_date_from > clean_date_to:
+            clean_date_from, clean_date_to = clean_date_to, clean_date_from
+        if clean_date_from:
+            predicates.append("date(a.captured_at) >= date(?)")
+            params.append(clean_date_from)
+        if clean_date_to:
+            predicates.append("date(a.captured_at) <= date(?)")
+            params.append(clean_date_to)
+        clean_mp_comparison = str(megapixel_comparison or "").strip().casefold()
+        mp_operators = {"lt": "<", "lte": "<=", "eq": "=", "gte": ">=", "gt": ">"}
+        try:
+            clean_mp_value = float(megapixel_value)
+        except (TypeError, ValueError):
+            clean_mp_value = 0.0
+        if (
+            clean_mp_comparison in mp_operators
+            and math.isfinite(clean_mp_value)
+            and clean_mp_value > 0
+        ):
+            predicates.append(
+                "round((COALESCE(a.pixel_width, 0) * COALESCE(a.pixel_height, 0)) / 1000000.0, 1) "
+                f"{mp_operators[clean_mp_comparison]} ?"
+            )
+            params.append(clean_mp_value)
         search_columns = (
             "a.asset_id",
             "a.filename",
@@ -1582,6 +1761,18 @@ def fixture_culling_window(
              AND current_decision.fixture_id = ?
             LEFT JOIN sidecar_decisions AS global_decision
               ON global_decision.asset_id = a.asset_id
+            LEFT JOIN asset_delivery_state AS delivery
+              ON delivery.asset_id = a.asset_id
+            LEFT JOIN asset_editorial_state AS editorial
+              ON editorial.asset_id = a.asset_id
+            LEFT JOIN asset_source_versions AS latest_source
+              ON latest_source.version_id = (
+                SELECT source_version.version_id
+                FROM asset_source_versions AS source_version
+                WHERE source_version.asset_id = a.asset_id
+                ORDER BY source_version.created_at DESC, source_version.version_id DESC
+                LIMIT 1
+              )
         """
         universe_media = conn.execute(
             f"""
@@ -1601,7 +1792,8 @@ def fixture_culling_window(
                    sum(CASE WHEN COALESCE(current_decision.placement_state, 'undecided') = 'undecided'
                             THEN 1 ELSE 0 END) undecided,
                    sum(CASE WHEN current_decision.placement_state = 'picked' THEN 1 ELSE 0 END) picked,
-                   sum(CASE WHEN current_decision.placement_state = 'hidden' THEN 1 ELSE 0 END) hidden
+                   sum(CASE WHEN current_decision.placement_state = 'hidden' THEN 1 ELSE 0 END) hidden,
+                   sum(CASE WHEN delivery.delivery_state = 'live' THEN 1 ELSE 0 END) uploaded
             FROM {from_sql}
             WHERE {base_where_sql}
             """,
@@ -1609,12 +1801,38 @@ def fixture_culling_window(
         ).fetchone()
         view_predicates = list(predicates)
         view_params = list(params)
-        if clean_views != {"undecided", "picked", "hidden"}:
-            placeholders = ",".join("?" for _ in clean_views)
-            view_predicates.append(
-                f"COALESCE(current_decision.placement_state, 'undecided') IN ({placeholders})"
+        if not {"undecided", "picked", "hidden"}.issubset(clean_views):
+            placements = sorted(
+                clean_views - {"uploaded", "uploaded-without-approval"}
             )
-            view_params.extend(sorted(clean_views))
+            status_predicates = []
+            if placements:
+                placeholders = ",".join("?" for _ in placements)
+                status_predicates.append(
+                    f"COALESCE(current_decision.placement_state, 'undecided') IN ({placeholders})"
+                )
+                view_params.extend(placements)
+            if "uploaded" in clean_views:
+                status_predicates.append("delivery.delivery_state = 'live'")
+            if "uploaded-without-approval" in clean_views:
+                status_predicates.append(
+                    """
+                    (
+                      delivery.delivery_state = 'live'
+                      AND trim(COALESCE(delivery.source_version_hash, '')) <> ''
+                      AND delivery.source_version_hash = latest_source.version_id
+                      AND NOT (
+                        COALESCE(current_decision.placement_state, 'undecided') = 'picked'
+                        AND COALESCE(
+                          editorial.editorial_state,
+                          global_decision.metadata_state,
+                          'unreviewed'
+                        ) = 'approved'
+                      )
+                    )
+                    """
+                )
+            view_predicates.append("(" + " OR ".join(status_predicates) + ")")
         view_where_sql = " AND ".join(view_predicates)
         filtered_total = conn.execute(
             f"SELECT count(*) FROM {from_sql} WHERE {view_where_sql}",
@@ -1653,6 +1871,7 @@ def fixture_culling_window(
                    COALESCE(current_decision.eligibility_state, 'active') eligibility_state,
                    COALESCE(global_decision.rating, 0) rating,
                    COALESCE(global_decision.color, '') color,
+                   COALESCE(delivery.delivery_state, 'not-ready') delivery_state,
                    COALESCE(global_decision.metadata_state, 'unreviewed') editorial_state,
                    CASE
                      WHEN COALESCE(global_decision.metadata_state, 'unreviewed') <> 'unreviewed'
@@ -1685,6 +1904,7 @@ def fixture_culling_window(
             "rating": int(row["rating"] or 0),
             "color": str(row["color"] or ""),
             "editorialState": str(row["editorial_state"]),
+            "deliveryState": str(row["delivery_state"]),
             "keywords": _read_json(row["keywords_json"], []),
         })
     total = int(filtered_total or 0)
@@ -1702,6 +1922,7 @@ def fixture_culling_window(
         "summary": {
             "filtered": total,
             "universe": int(summary["total"] or 0),
+            "uploaded": int(summary["uploaded"] or 0),
             "undecided": int(summary["undecided"] or 0),
             "picked": int(summary["picked"] or 0),
             "hidden": int(summary["hidden"] or 0),
@@ -1714,13 +1935,40 @@ def fixture_culling_window(
     }
 
 
+def _normalized_culling_date(value: Any, *, end_of_range: bool) -> str:
+    """Expand PBE-style YYYY / YYYY-MM / YYYY-MM-DD boundaries."""
+
+    match = re.fullmatch(
+        r"\s*(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?\s*",
+        str(value or ""),
+    )
+    if not match:
+        return ""
+    year = int(match.group(1))
+    month = int(match.group(2)) if match.group(2) else (12 if end_of_range else 1)
+    if not 1 <= month <= 12:
+        return ""
+    if match.group(3):
+        day = int(match.group(3))
+    elif end_of_range:
+        day = calendar.monthrange(year, month)[1]
+    else:
+        day = 1
+    try:
+        return datetime(year, month, day).date().isoformat()
+    except ValueError:
+        return ""
+
+
 def _fixture_review_from_sql(
     fixture: sqlite3.Row,
     *,
     include_hidden: bool = False,
+    include_uploaded: bool = False,
 ) -> tuple[str, list[Any]]:
     placement_predicate = (
-        "IN ('picked', 'hidden')" if include_hidden else "= 'picked'"
+        ("IN ('picked', 'hidden', 'undecided')" if include_hidden else "IN ('picked', 'undecided')") if include_uploaded
+        else "IN ('picked', 'hidden')" if include_hidden else "= 'picked'"
     )
     if fixture["parent_fixture_id"]:
         return (
@@ -1747,12 +1995,20 @@ def _fixture_review_from_sql(
     )
 
 
+def _review_current_upload_predicate() -> str:
+    """A completed upload belongs only to the current available source version."""
+    return """(delivery.delivery_state = 'live'
+        AND COALESCE(delivery.source_version_hash, '') <> ''
+        AND delivery.source_version_hash = COALESCE(latest_source_version.version_id, ''))"""
+
+
 def _fixture_review_predicates(
     search: str = "",
     *,
     include_approved: bool = False,
     state_filters: list[str] | None = None,
     proposal_available_only: bool = False,
+    raw_backing_only: bool = False,
     media_filters: list[str] | None = None,
 ) -> tuple[list[str], list[Any]]:
     predicates = [
@@ -1773,7 +2029,9 @@ def _fixture_review_predicates(
         selected_states = {
             str(value or "").strip().casefold()
             for value in state_filters
-        } & {"picked", "approved", "hidden"}
+        } & {"picked", "approved", "hidden", "uploaded"}
+        if "approved" not in selected_states:
+            predicates.append("editorial.editorial_state != 'approved'")
         state_predicates: list[str] = []
         if "picked" in selected_states:
             state_predicates.append(
@@ -1786,13 +2044,16 @@ def _fixture_review_predicates(
             )
         if "approved" in selected_states:
             state_predicates.append(
-                """
+                f"""
                 (
                   current_decision.placement_state = 'picked'
                   AND editorial.editorial_state = 'approved'
+                  AND NOT {_review_current_upload_predicate()}
                 )
                 """
             )
+        if "uploaded" in selected_states:
+            state_predicates.append(_review_current_upload_predicate())
         if "hidden" in selected_states:
             state_predicates.append(
                 "current_decision.placement_state = 'hidden'"
@@ -1809,6 +2070,23 @@ def _fixture_review_predicates(
               SELECT 1 FROM asset_ai_proposals AS available_proposal
               WHERE available_proposal.asset_id = a.asset_id
                 AND available_proposal.status IN ('ready', 'loaded')
+            )
+            """
+        )
+    if raw_backing_only:
+        predicates.append(
+            """
+            (
+              upper(COALESCE(json_extract(a.raw_json, '$.resourceFormat'), '')) = 'RAW'
+              OR upper(COALESCE(json_extract(a.raw_json, '$.preferredResourceFormat'), '')) = 'RAW'
+              OR EXISTS (
+                SELECT 1 FROM json_each(COALESCE(json_extract(a.raw_json, '$.resourceFormats'), '[]')) format
+                WHERE upper(trim(format.value)) = 'RAW'
+              )
+              OR EXISTS (
+                SELECT 1 FROM json_each(COALESCE(json_extract(a.raw_json, '$.resources'), '[]')) resource
+                WHERE upper(trim(json_extract(resource.value, '$.format'))) = 'RAW'
+              )
             )
             """
         )
@@ -1877,6 +2155,7 @@ def _review_item(row: sqlite3.Row) -> dict[str, Any]:
         "color": str(row["color"] or ""),
         "placementState": str(row["placement_state"] or "picked"),
         "editorialState": str(row["editorial_state"] or "unreviewed"),
+        "visualAIRequest": _read_json(row["visual_ai_request_json"], {}),
         "aiReasons": _read_json(row["ai_reasons_json"], []),
         "aiNote": str(row["ai_note"] or ""),
         "aiAttemptCount": int(row["ai_attempt_count"] or 0),
@@ -1907,6 +2186,7 @@ def fixture_review_window(
     mode: str = "backfill",
     state_filters: list[str] | None = None,
     proposal_available_only: bool = False,
+    raw_backing_only: bool = False,
     media_filters: list[str] | None = None,
     offset: int = 0,
     limit: int = 200,
@@ -1919,6 +2199,9 @@ def fixture_review_window(
     safe_offset = max(0, int(offset or 0))
     safe_limit = max(1, min(500, int(limit or 200)))
     with connect(repo_root) as conn:
+        from fixture_editions import enabled as editions_enabled, seed_memberships
+        scoped = editions_enabled(conn)
+        if scoped: seed_memberships(conn,fixture_id)
         fixture = conn.execute(
             """
             SELECT fixture_id, parent_fixture_id
@@ -1932,9 +2215,10 @@ def fixture_review_window(
         selected_states = {
             str(value or "").strip().casefold()
             for value in (state_filters or [])
-        } & {"picked", "approved", "hidden"}
+        } & {"picked", "approved", "hidden", "uploaded"}
         from_sql, base_params = _fixture_review_from_sql(
             fixture,
+            include_uploaded="uploaded" in selected_states,
             include_hidden=(
                 "hidden" in selected_states
                 if state_filters is not None
@@ -1948,6 +2232,7 @@ def fixture_review_window(
             ),
             state_filters=state_filters,
             proposal_available_only=bool(proposal_available_only),
+            raw_backing_only=bool(raw_backing_only),
             media_filters=media_filters,
         )
         joins = """
@@ -1962,6 +2247,7 @@ def fixture_review_window(
                 SELECT source_version.version_id
                 FROM asset_source_versions AS source_version
                 WHERE source_version.asset_id = a.asset_id
+                  AND source_version.source_exists = 1
                 ORDER BY source_version.created_at DESC, source_version.version_id DESC
                 LIMIT 1
               )
@@ -1991,6 +2277,16 @@ def fixture_review_window(
                 LIMIT 1
               )
         """
+        if scoped:
+            joins = """
+              LEFT JOIN sidecar_decisions AS decision ON decision.asset_id=a.asset_id
+              JOIN fixture_asset_editions AS editorial ON editorial.asset_id=a.asset_id AND editorial.fixture_id=current_decision.fixture_id
+              LEFT JOIN fixture_edition_delivery AS delivery ON delivery.asset_id=a.asset_id
+                AND delivery.fixture_id=editorial.fixture_id AND delivery.revision_hash=editorial.approved_revision_hash
+              LEFT JOIN asset_source_versions AS latest_source_version ON latest_source_version.version_id=editorial.source_version_id
+            """
+            proposal_join=proposal_join.replace("WHERE latest_proposal.asset_id = a.asset_id", "WHERE latest_proposal.asset_id=a.asset_id AND latest_proposal.fixture_id=editorial.fixture_id")
+            predicates=[p.replace('decision.title','editorial.title').replace('decision.keywords_json','editorial.keywords_json') for p in predicates]
         params = [*base_params, *search_params]
         where_sql = " AND ".join(predicates)
         summary = conn.execute(
@@ -1999,9 +2295,11 @@ def fixture_review_window(
                    sum(CASE WHEN editorial.editorial_state = 'unreviewed' THEN 1 ELSE 0 END) unreviewed,
                    sum(CASE WHEN editorial.editorial_state = 'requesting-ai' THEN 1 ELSE 0 END) requesting_ai,
                    sum(CASE WHEN editorial.editorial_state = 'proposed' THEN 1 ELSE 0 END) proposed,
+                   sum(CASE WHEN available_proposal.status IN ('ready', 'loaded') THEN 1 ELSE 0 END) available_proposals,
                    sum(CASE WHEN editorial.editorial_state = 'approved' THEN 1 ELSE 0 END) approved
             FROM {from_sql}
             {joins}
+            {proposal_join}
             WHERE {where_sql}
             """,
             params,
@@ -2012,9 +2310,10 @@ def fixture_review_window(
                    a.location_label,
                    latest_source_version.version_id source_version_id,
                    current_decision.placement_state,
-                   COALESCE(NULLIF(decision.title, ''), NULLIF(a.photos_title, ''), '') title,
+                   {"editorial.title" if scoped else "COALESCE(NULLIF(decision.title, ''), NULLIF(a.photos_title, ''), '')"} title,
                    COALESCE(decision.caption, '') caption,
                    CASE
+                     WHEN {"1" if scoped else "0"}=1 THEN {"editorial.keywords_json" if scoped else "decision.keywords_json"}
                      WHEN COALESCE(decision.metadata_state, 'unreviewed') <> 'unreviewed'
                        THEN COALESCE(decision.keywords_json, '[]')
                      ELSE COALESCE(NULLIF(a.photos_keywords_json, ''), '[]')
@@ -2023,7 +2322,7 @@ def fixture_review_window(
                    COALESCE(decision.color, '') color,
                    editorial.editorial_state, editorial.ai_reasons_json, editorial.ai_note,
                    editorial.ai_attempt_count, editorial.ai_last_error,
-                   editorial.ai_preview_path,
+                   editorial.ai_preview_path, editorial.visual_ai_request_json,
                    available_proposal.proposal_id,
                    available_proposal.proposed_title proposal_title,
                    available_proposal.proposed_keywords_json proposal_keywords_json,
@@ -2036,7 +2335,9 @@ def fixture_review_window(
                    available_proposal.reasoning_effort proposal_reasoning_effort,
                    available_proposal.vision proposal_vision,
                    available_proposal.model_ladder proposal_model_ladder,
-                   delivery.delivery_state
+                   CASE WHEN delivery.delivery_state = 'live'
+                          AND NOT {_review_current_upload_predicate()}
+                        THEN 'needs-upload' ELSE COALESCE(delivery.delivery_state,'not-ready') END delivery_state
             FROM {from_sql}
             {joins}
             {proposal_join}
@@ -2074,6 +2375,8 @@ def fixture_review_window(
                 str(row["asset_id"]),
                 capability=country_capability,
             ))
+            if scoped:
+                item['country']=conn.execute('SELECT country FROM fixture_asset_editions WHERE fixture_id=? AND asset_id=?',(fixture_id,row['asset_id'])).fetchone()[0]
             review_items.append(item)
     total = int(summary["total"] or 0)
     return {
@@ -2091,6 +2394,7 @@ def fixture_review_window(
             )
         ),
         "proposalAvailableOnly": bool(proposal_available_only),
+        "rawBackingOnly": bool(raw_backing_only),
         "mediaFilters": list(
             media_filters if media_filters is not None else ["photos"]
         ),
@@ -2106,6 +2410,7 @@ def fixture_review_window(
             "unreviewed": int(summary["unreviewed"] or 0),
             "requestingAI": int(summary["requesting_ai"] or 0),
             "proposed": int(summary["proposed"] or 0),
+            "availableProposals": int(summary["available_proposals"] or 0),
             "approved": int(summary["approved"] or 0),
             "countryMissing": country_missing,
         },
@@ -2388,6 +2693,7 @@ def _review_item_update_from_snapshot(
         "color": str(decision.get("color") or ""),
         "placementState": str(fixture_decision.get("placement_state") or "picked"),
         "editorialState": str(editorial.get("editorial_state") or "unreviewed"),
+        "visualAIRequest": _read_json(editorial.get("visual_ai_request_json"), {}),
         "aiReasons": _read_json(editorial.get("ai_reasons_json"), []),
         "aiNote": str(editorial.get("ai_note") or ""),
         "aiAttemptCount": int(editorial.get("ai_attempt_count") or 0),
@@ -2541,9 +2847,13 @@ def apply_fixture_review_action(
     proposal_id: str | None = None,
     ai_reasons: Iterable[Any] | None = None,
     ai_note: str = "",
+    visual_ai_reasons: Iterable[str] = (),
     actor: str = "owner",
 ) -> dict[str, Any]:
     """Apply one audited Review action, including server-side shoot propagation."""
+    visual_reasons = sorted(set(visual_ai_reasons))
+    if not set(visual_reasons).issubset({"lighting-exposure", "contrast", "white-balance-color", "perspective-geometry", "distracting-items"}):
+        raise ValueError("unknown visual AI reason")
     clean_action = str(action or "").strip().casefold()
     if clean_action not in REVIEW_ACTIONS:
         raise ValueError("unsupported fixture review action")
@@ -2556,6 +2866,12 @@ def apply_fixture_review_action(
     operation_id = f"reviewop-{uuid.uuid4().hex[:20]}"
     local_transaction_timing: dict[str, Any] | None = None
     with connect(repo_root) as conn:
+        from fixture_editions import enabled as editions_enabled
+        if editions_enabled(conn):
+            from fixture_edition_review import apply
+            return apply(conn,fixture_id,clean_ids,clean_action,anchor=clean_anchor,propagate=propagate,
+                title=title,keywords=list(keywords) if keywords is not None else None,country=country,
+                proposal_id=proposal_id,reasons=list(ai_reasons or []),note=ai_note,visual_reasons=visual_reasons,actor=actor)
         local_transaction_started_at = now_iso()
         local_transaction_started_clock = time.perf_counter()
         fixture = conn.execute(
@@ -2685,6 +3001,13 @@ def apply_fixture_review_action(
             after_reasons = before["aiReasons"]
             after_note = before["aiNote"]
 
+            if clean_action in {"request-ai", "approve", "hide"}:
+                visual_request = {}
+                if clean_action == "request-ai" and visual_reasons:
+                    version = conn.execute("SELECT version_id FROM asset_source_versions WHERE asset_id = ? AND source_exists = 1 ORDER BY created_at DESC, version_id DESC LIMIT 1", (asset_id,)).fetchone()
+                    visual_request = {"reasons": visual_reasons, "sourceVersionId": str(version[0]) if version else "", "requestedAt": timestamp, "status": "awaiting-generator", "note": note}
+                conn.execute("UPDATE asset_editorial_state SET visual_ai_request_json = ? WHERE asset_id = ?", (_json(visual_request), asset_id))
+
             if clean_action == "hide":
                 _set_fixture_review_placement(
                     conn,
@@ -2778,17 +3101,16 @@ def apply_fixture_review_action(
                 _set_delivery_state(conn, asset_id, "not-ready", timestamp)
             elif clean_action == "request-ai":
                 has_ai_request = bool(reasons or note)
-                after_state = "requesting-ai" if has_ai_request else "unreviewed"
-                after_reasons = reasons
-                after_note = note if has_ai_request else ""
-                conn.execute(
-                    """
-                    UPDATE asset_ai_proposals
-                    SET status = 'superseded', decided_at = ?
-                    WHERE asset_id = ? AND status IN ('ready', 'loaded')
-                    """,
-                    (timestamp, asset_id),
-                )
+                if has_ai_request or not visual_reasons:
+                    after_state = "requesting-ai" if has_ai_request else "unreviewed"
+                    after_reasons = reasons
+                    after_note = note if has_ai_request else ""
+                    conn.execute(
+                        "UPDATE asset_ai_proposals SET status = 'superseded', decided_at = ? WHERE asset_id = ? AND status IN ('ready', 'loaded')",
+                        (timestamp, asset_id),
+                    )
+                elif after_state == "approved":
+                    after_state = "unreviewed"
                 _set_fixture_review_placement(
                     conn,
                     fixture_id,
@@ -2862,6 +3184,9 @@ def apply_fixture_review_action(
                 else before_editorial["approved_at"]
             )
             requested_at = timestamp if after_state == "requesting-ai" else None
+            if clean_action == "request-ai" and visual_reasons and not (reasons or note):
+                approved_at = None
+                requested_at = before_editorial["requested_at"]
             if clean_action == "approve" and active_proposals[asset_id]:
                 accepted_proposal_id = str(active_proposals[asset_id]["proposal_id"])
                 conn.execute(
@@ -3012,6 +3337,10 @@ def undo_fixture_review_action(
         ).fetchone()
         if not operation:
             raise ValueError("review operation does not exist")
+        from fixture_editions import enabled as editions_enabled
+        if editions_enabled(conn):
+            from fixture_edition_review import undo
+            return undo(conn,operation,actor)
         before_snapshots = _read_json(operation["before_json"], [])
         after_snapshots = _read_json(operation["after_json"], [])
         if not isinstance(before_snapshots, list) or not isinstance(after_snapshots, list):
@@ -3152,23 +3481,27 @@ def undo_fixture_review_action(
 def ai_preview_targets(
     repo_root: Path,
     asset_ids: Iterable[str],
+    *, fixture_id: str | None = None,
 ) -> list[dict[str, str]]:
     """Return exact PhotoKit identifiers for requested items missing a bounded preview."""
     selected = _unique(asset_ids)
     if not selected:
         return []
+    from fixture_editions import editorial_scope
     with connect(repo_root) as conn:
+        table, scope_where, scope_args = editorial_scope(conn, fixture_id)
         rows = conn.execute(
             f"""
             SELECT a.asset_id, a.source_anchor, a.raw_json, editorial.ai_preview_path
             FROM sidecar_assets AS a
-            JOIN asset_editorial_state AS editorial
+            JOIN {table} AS editorial
               ON editorial.asset_id = a.asset_id
             WHERE a.asset_id IN ({','.join('?' for _ in selected)})
               AND editorial.editorial_state = 'requesting-ai'
+              {"AND editorial.fixture_id=?" if scope_args else ""}
             ORDER BY a.asset_id
             """,
-            selected,
+            [*selected, *scope_args],
         ).fetchall()
     targets: list[dict[str, str]] = []
     for row in rows:
@@ -3192,6 +3525,7 @@ def record_ai_preview(
     repo_root: Path,
     asset_id: str,
     preview_path: Path,
+    *, fixture_id: str | None = None,
 ) -> dict[str, Any]:
     """Attach one bounded local JPEG to an existing explicit AI request."""
     resolved = preview_path.expanduser().resolve()
@@ -3199,20 +3533,22 @@ def record_ai_preview(
         raise ValueError("AI request preview does not exist")
     digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
     timestamp = now_iso()
+    from fixture_editions import editorial_scope
     with connect(repo_root) as conn:
+        table, scope_where, scope_args = editorial_scope(conn, fixture_id)
         row = conn.execute(
-            "SELECT editorial_state FROM asset_editorial_state WHERE asset_id = ?",
-            (asset_id,),
+            f"SELECT editorial_state FROM {table} WHERE {scope_where}",
+            (asset_id, *scope_args),
         ).fetchone()
         if not row or row["editorial_state"] != "requesting-ai":
             raise ValueError("AI preview can only be attached to a requested item")
         conn.execute(
-            """
-            UPDATE asset_editorial_state
+            f"""
+            UPDATE {table}
             SET ai_preview_path = ?, ai_preview_sha256 = ?, updated_at = ?
-            WHERE asset_id = ?
+            WHERE {scope_where}
             """,
-            (str(resolved), digest, timestamp, asset_id),
+            (str(resolved), digest, timestamp, asset_id, *scope_args),
         )
         conn.commit()
     return {
@@ -3228,6 +3564,7 @@ def ready_ai_proposals(
     *,
     asset_ids: Iterable[str] = (),
     include_loaded: bool = False,
+    fixture_id: str | None = None,
 ) -> dict[str, Any]:
     """Read proposal drafts without changing canonical editorial metadata."""
     selected = _unique(asset_ids)
@@ -3237,17 +3574,24 @@ def ready_ai_proposals(
     if selected:
         where.append(f"proposal.asset_id IN ({','.join('?' for _ in selected)})")
         params.extend(selected)
+    from fixture_editions import editorial_scope
     with connect(repo_root) as conn:
+        table, scope_where, scope_args = editorial_scope(conn, fixture_id)
+        if scope_args:
+            where.append("proposal.fixture_id=?")
+            params.append(fixture_id)
         rows = conn.execute(
             f"""
             SELECT proposal.*, editorial.editorial_state,
                    COALESCE(decision.title, '') canonical_title,
                    COALESCE(decision.keywords_json, '[]') canonical_keywords_json
             FROM asset_ai_proposals AS proposal
-            JOIN asset_editorial_state AS editorial
+            JOIN {table} AS editorial
               ON editorial.asset_id = proposal.asset_id
-            LEFT JOIN sidecar_decisions AS decision
+              {"AND editorial.fixture_id=proposal.fixture_id" if scope_args else ""}
+            LEFT JOIN {"fixture_asset_editions" if scope_args else "sidecar_decisions"} AS decision
               ON decision.asset_id = proposal.asset_id
+              {"AND decision.fixture_id=proposal.fixture_id" if scope_args else ""}
             WHERE {' AND '.join(where)}
             ORDER BY proposal.created_at, proposal.asset_id
             """,
@@ -3429,9 +3773,27 @@ def _terminalize_orphaned_ai_run(
 def reconcile_orphaned_ai_runs(repo_root: Path) -> dict[str, Any]:
     """Terminalize active AI runs only when their recorded worker is gone."""
 
+    # Status polling must not initialize schemas or compete for the WAL writer
+    # while a healthy worker is generating proposals. Inspect first using a
+    # short-lived read-only connection; most polls return without any write.
+    reader = connect_read_only(repo_root)
+    try:
+        candidates = reader.execute(
+            "SELECT run_id, owner_pid FROM asset_ai_runs WHERE status IN ('queued', 'running')"
+        ).fetchall()
+    finally:
+        reader.close()
+    orphan_ids = [
+        str(row["run_id"]) for row in candidates
+        if _ai_worker_process_alive(row["owner_pid"]) is False
+    ]
+    if not orphan_ids:
+        return {"ok": True, "count": 0, "runs": []}
+
     timestamp = now_iso()
     reconciled: list[dict[str, str]] = []
     with connect(repo_root) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
             """
             SELECT * FROM asset_ai_runs
@@ -3440,6 +3802,8 @@ def reconcile_orphaned_ai_runs(repo_root: Path) -> dict[str, Any]:
             """
         ).fetchall()
         for row in rows:
+            if str(row["run_id"]) not in orphan_ids:
+                continue
             if _ai_worker_process_alive(row["owner_pid"]) is not False:
                 continue
             terminal_status = _terminalize_orphaned_ai_run(
@@ -3471,11 +3835,14 @@ def ai_run_status(repo_root: Path) -> dict[str, Any]:
         latest = active or conn.execute(
             "SELECT * FROM asset_ai_runs ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
+        from fixture_editions import enabled as editions_enabled
+        scoped = editions_enabled(conn)
+        table = 'fixture_asset_editions' if scoped else 'asset_editorial_state'
         requested = int(conn.execute(
-            "SELECT count(*) FROM asset_editorial_state WHERE editorial_state = 'requesting-ai'"
+            f"SELECT count(*) FROM {table} WHERE editorial_state = 'requesting-ai'"
         ).fetchone()[0])
         ready = int(conn.execute(
-            "SELECT count(*) FROM asset_ai_proposals WHERE status = 'ready'"
+            "SELECT count(*) FROM asset_ai_proposals WHERE status = 'ready'" + (" AND fixture_id <> ''" if scoped else "")
         ).fetchone()[0])
     finally:
         conn.close()
@@ -4588,8 +4955,15 @@ def configure_asset_destinations(repo_root: Path, fixture_id: str, asset_ids: It
     clean_ids = _unique(asset_ids)
     with connect(repo_root) as conn:
         fixture_breadcrumbs(conn, fixture_id)
+        from fixture_editions import enabled as editions_enabled, approved_edition, is_expo_fixture
+        scoped = editions_enabled(conn)
+        if scoped and 'apple_photos' in selected and not is_expo_fixture(conn,fixture_id):
+            raise ValueError('Give Back is available only in Expo.')
         for asset_id in clean_ids:
-            version_hash = editorial_version_hash(conn, asset_id)
+            edition = approved_edition(conn,fixture_id,asset_id) if scoped else None
+            if scoped and not edition:
+                raise ValueError('Approve this fixture edition before configuring its delivery.')
+            version_hash = edition['revision_hash'] if scoped else editorial_version_hash(conn, asset_id)
             conn.execute("""
               INSERT INTO fixture_asset_destinations (fixture_id, asset_id, destinations_json, version_hash, configured_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?)
@@ -4688,6 +5062,9 @@ def record_r2_upload_results(repo_root: Path, asset_id: str, upload_results: Ite
     results = [item for item in upload_results if isinstance(item, dict)]
     receipts: list[dict[str, Any]] = []
     with connect(repo_root) as conn:
+        from fixture_editions import enabled as editions_enabled
+        if editions_enabled(conn):
+            raise ValueError('R2 results require a fixture and pinned edition; use the scoped upload runner.')
         current_version = editorial_version_hash(conn, asset_id)
         rows = conn.execute(
             """
@@ -4742,6 +5119,8 @@ def record_r2_upload_results(repo_root: Path, asset_id: str, upload_results: Ite
 
 def delivery_plan(repo_root: Path, fixture_id: str) -> dict[str, Any]:
     with connect(repo_root) as conn:
+        from fixture_editions import enabled as editions_enabled, is_expo_fixture
+        edition_scoped = editions_enabled(conn)
         breadcrumbs = fixture_breadcrumbs(conn, fixture_id)
         fixture = conn.execute("SELECT destination_defaults_json FROM fixtures WHERE fixture_id = ?", (fixture_id,)).fetchone()
         defaults = _read_json(fixture["destination_defaults_json"], ["r2"])
@@ -4761,19 +5140,20 @@ def delivery_plan(repo_root: Path, fixture_id: str) -> dict[str, Any]:
         cloud_allowed = policy_allows_cloud(policy)
         delivery_allowed = policy_allows_delivery(policy)
         download_allowed = policy_allows_download(policy)
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             SELECT p.asset_id,
                    COALESCE(scoped.placement_state, d.pick_state, 'undecided') pick_state,
-                   COALESCE(d.metadata_state, 'unreviewed') metadata_state,
+                   COALESCE({"edition.editorial_state" if edition_scoped else "d.metadata_state"}, 'unreviewed') metadata_state,
                    COALESCE(d.pick_state, '') global_pick_state,
                    COALESCE(t.tombstone_state, '') tombstone_state,
                    COALESCE(lifecycle.lifecycle_state, '') lifecycle_state,
                    x.destinations_json,
-                   x.version_hash
+                   {"edition.approved_revision_hash" if edition_scoped else "x.version_hash"} version_hash
           FROM fixture_asset_placements p
           LEFT JOIN fixture_asset_decisions scoped
             ON scoped.fixture_id = p.fixture_id AND scoped.asset_id = p.asset_id
           LEFT JOIN sidecar_decisions d ON d.asset_id = p.asset_id
+          {"LEFT JOIN fixture_asset_editions edition ON edition.fixture_id=p.fixture_id AND edition.asset_id=p.asset_id" if edition_scoped else ""}
           LEFT JOIN sidecar_tombstones t
             ON t.asset_id = p.asset_id AND t.tombstone_state = 'active'
           LEFT JOIN media_lifecycle lifecycle
@@ -4791,9 +5171,9 @@ def delivery_plan(repo_root: Path, fixture_id: str) -> dict[str, Any]:
             destinations = [
                 destination
                 for destination in destinations
-                if destination != "r2" or cloud_allowed
+                if (destination != "r2" or cloud_allowed) and (destination != "apple_photos" or not edition_scoped or is_expo_fixture(conn,fixture_id))
             ]
-            version_hash = row["version_hash"] or editorial_version_hash(conn, row["asset_id"])
+            version_hash = (row["version_hash"] or "") if edition_scoped else (row["version_hash"] or editorial_version_hash(conn, row["asset_id"]))
             receipts = conn.execute("SELECT destination, status, object_key, checksum_sha256, verified_at, error_text FROM fixture_delivery_receipts WHERE fixture_id = ? AND asset_id = ? AND version_hash = ? ORDER BY updated_at", (fixture_id, row["asset_id"], version_hash)).fetchall()
             receipt_map: dict[str, dict[str, Any]] = {}
             for destination in destinations:
@@ -4806,7 +5186,7 @@ def delivery_plan(repo_root: Path, fixture_id: str) -> dict[str, Any]:
                     "items": destination_receipts,
                     "errorText": "; ".join(errors),
                 }
-            globally_blocked = row["global_pick_state"] == "hidden" or row["tombstone_state"] == "active" or row["lifecycle_state"] in {"hidden", "discarded"}
+            globally_blocked = (not edition_scoped and row["global_pick_state"] == "hidden") or row["tombstone_state"] == "active" or row["lifecycle_state"] in {"hidden", "discarded"}
             approved = row["pick_state"] == "picked" and row["metadata_state"] == "approved" and not globally_blocked
             complete = approved and all(receipt_map.get(destination, {}).get("status") == "verified" for destination in destinations)
             items.append({"assetId": row["asset_id"], "pickState": row["pick_state"], "metadataState": row["metadata_state"], "approved": approved, "destinations": destinations, "versionHash": version_hash, "receipts": receipt_map, "complete": complete})

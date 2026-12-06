@@ -16,12 +16,36 @@ struct UploadView: View {
     @State private var confirmingAdoption = false
     @State private var confirmingSelectedPublication = false
     @State private var confirmingVisiblePublication = false
+    @State private var confirmingCatalogDeployment = false
+    @State private var confirmingCatalogRecovery = false
     @State private var confirmingReturnToReview = false
     @State private var confirmingUploadHide = false
+    @FocusState private var isUploadTableFocused: Bool
     @StateObject private var quickLook = BackstageQuickLookCoordinator()
 
     private func sortedItems(_ plan: NativeUploadPlan) -> [NativeUploadPlanItem] {
         plan.items.sorted(using: uploadSortOrder)
+    }
+
+    static func catalogRecoveryConfirmationTitle(count: Int) -> String {
+        "Recover \(count) catalog entries from existing R2 receipts?"
+    }
+
+    static func catalogRecoveryStageLabel(_ stage: AssetWorkflowStage) -> String {
+        switch stage {
+        case .needsUpload, .approved:
+            "Queued"
+        case .uploading:
+            "Verifying R2"
+        case .fullResolutionUploaded:
+            "R2 Verified"
+        case .publishing:
+            "Rebuilding Catalog"
+        case .live:
+            "Catalog Recovered"
+        default:
+            stage.label
+        }
     }
 
     var body: some View {
@@ -29,7 +53,9 @@ struct UploadView: View {
             UploadHeaderView(
                 model: model,
                 isPreviewMode: isPreviewMode,
-                confirmingSelectedPublication: $confirmingSelectedPublication
+                confirmingSelectedPublication: $confirmingSelectedPublication,
+                confirmingCatalogDeployment: $confirmingCatalogDeployment,
+                confirmingCatalogRecovery: $confirmingCatalogRecovery
             )
             if let plan = model.nativeUploadPlan {
                 HStack {
@@ -37,15 +63,19 @@ struct UploadView: View {
                     LabeledContent("Not yet approved", value: "\(plan.needsReviewCount)")
                     LabeledContent("Approved", value: "\(plan.approvedOnlyCount)")
                     LabeledContent("Needs Upload", value: "\(plan.needsUploadCount)")
-                    LabeledContent("Full-resolution Uploaded", value: "\(plan.fullResolutionUploadedCount)")
-                    LabeledContent("Publishing", value: "\(plan.publishingCount)")
-                    LabeledContent("Live", value: "\(plan.liveOnWebsiteCount)")
+                    LabeledContent("Media Uploaded", value: "\(plan.fullResolutionUploadedCount)")
+                    LabeledContent("Catalog Preparing", value: "\(plan.projectionPendingCount)")
+                    LabeledContent("Ready to Deploy", value: "\(plan.deploymentPendingCount)")
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        LabeledContent("Verified Live", value: "\(plan.liveOnWebsiteCount)")
+                    }
                     if plan.failedHealthCount > 0 {
                         LabeledContent("Failed health", value: "\(plan.failedHealthCount)")
                             .foregroundStyle(.red)
                     }
                 }
                 if plan.needsUploadCount > 0 {
+                    // Upload eligibility is independent of public-access checks.
                     HStack {
                         let outsideWindow = max(0, plan.needsUploadCount - plan.items.count)
                         Text(
@@ -56,12 +86,20 @@ struct UploadView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Publish these \(plan.items.count.formatted())…") {
+                        Button(
+                            plan.needsUploadCount > plan.items.count
+                                ? "Upload all \(plan.needsUploadCount.formatted())…"
+                                : "Upload these \(plan.items.count.formatted())…"
+                        ) {
                             confirmingVisiblePublication = true
                         }
-                        .disabled(model.isRunningDelivery || plan.items.isEmpty)
-                        .backstageHelp("Review the confirmation for publishing every eligible asset currently shown in this fixed upload tray.")
+                        .disabled(!model.canStartCloudWorkflow || plan.items.isEmpty)
+                        .backstageHelp("Review the confirmation for every eligible asset. Public batches must finish registration, catalog deployment and access verification before the next batch starts.")
                     }
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text("\(plan.catalogDeployedCount) catalog deployed • \(plan.publicAccessPendingCount) public access pending or blocked. Verification expires after 5 minutes; successful uploads are retained.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if plan.items.isEmpty {
                     ContentUnavailableView(
@@ -69,10 +107,10 @@ struct UploadView: View {
                         systemImage: plan.needsUploadCount > 0 ? "tray" : "checkmark.circle",
                         description: Text(
                             plan.needsUploadCount > 0
-                                ? "\(plan.needsUploadCount) eligible item\(plan.needsUploadCount == 1 ? "" : "s") remain. Load the next batch of up to 200 when ready."
+                                ? "\(plan.needsUploadCount) eligible item\(plan.needsUploadCount == 1 ? "" : "s") remain. Refresh Uploads to retry any independently failed items."
                                 : plan.needsReviewCount > 0
                                 ? "\(plan.needsReviewCount) picked item\(plan.needsReviewCount == 1 ? "" : "s") still need Review approval."
-                                : "This fixture has no approved publication work waiting."
+                                : "This fixture has no approved upload work waiting."
                         )
                     )
                     .frame(maxWidth: .infinity, minHeight: 150)
@@ -98,8 +136,12 @@ struct UploadView: View {
                                 .background(.quaternary)
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
                                 .clipped()
-                                Text(item.title)
-                                    .lineLimit(2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title).lineLimit(2)
+                                    if let label = model.nativeUploadRenditionLabels[item.id] {
+                                        Text(label).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                             }
                             .task(id: item.id) {
                                 guard !isPreviewMode else { return }
@@ -115,6 +157,13 @@ struct UploadView: View {
                         TableColumn("Error", value: \.errorText)
                     }
                     .frame(minHeight: 220)
+                    .focusable()
+                    .focused($isUploadTableFocused)
+                    .simultaneousGesture(TapGesture().onEnded { isUploadTableFocused = true })
+                    .onKeyPress(.space) {
+                        toggleUploadQuickLook(in: plan)
+                        return .handled
+                    }
                     .onKeyPress("r") {
                         guard !model.selectedDeliveryIDs.isEmpty else { return .ignored }
                         confirmingReturnToReview = true
@@ -123,10 +172,6 @@ struct UploadView: View {
                     .onKeyPress("h") {
                         guard !model.selectedDeliveryIDs.isEmpty else { return .ignored }
                         confirmingUploadHide = true
-                        return .handled
-                    }
-                    .onKeyPress(.space) {
-                        toggleUploadQuickLook(in: plan)
                         return .handled
                     }
                     HStack {
@@ -158,7 +203,7 @@ struct UploadView: View {
                         .disabled(model.selectedDeliveryIDs.isEmpty)
                         .backstageHelp("Deselect every Upload row without changing approval, visibility, or publication state.")
                         Spacer()
-                        Text("Use Command-click or Shift-click to select multiple rows.")
+                        Text("Space previews • Arrows navigate • ⌘A selects all shown")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -187,9 +232,12 @@ struct UploadView: View {
                         total: Double(run.requested)
                     ) {
                         Text(
-                            "Batch \(model.nativePublicationBatchNumber) of \(model.nativePublicationBatchCount)"
+                            (model.isRunningCatalogRecovery ? "Catalog recovery" : "Upload")
+                            + " • batch \(model.nativePublicationBatchNumber) of \(model.nativePublicationBatchCount)"
                             + " • \(run.processed) of \(run.requested)"
-                            + " • \(run.live) live"
+                            + (model.isRunningCatalogRecovery
+                                ? " • existing R2 only"
+                                : " • \(run.live) historical catalog receipts (not a fresh access check)")
                             + " • \(run.failed) failed"
                             + " • \(run.remaining) remaining"
                         )
@@ -198,14 +246,38 @@ struct UploadView: View {
                         Task { await model.cancelNativePublication() }
                     }
                     .disabled(model.isCancellingNativePublication)
-                    .backstageHelp("Stop after currently uploading assets finish. Completed receipts remain valid and unstarted assets stay retryable.")
+                    .backstageHelp("Stop after currently active items finish. Completed receipts remain valid and unstarted items stay retryable.")
+                }
+            }
+            if let run = model.nativeUploadRun,
+               run.canResume {
+                HStack {
+                    Label(
+                        run.lastError.isEmpty
+                            ? "Publication stopped; resume the unfinished steps of this run."
+                            : run.lastError,
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.orange)
+                    Spacer()
+                    Button(model.isRunningNativePublication ? "Retrying…" : "Retry same run") {
+                        Task { await model.resumeFailedNativePublicationRun() }
+                    }
+                    .disabled(!model.canStartCloudWorkflow || run.remaining == 0)
+                    .backstageHelp("Resume this exact run through upload, registration, catalog and public verification. Verified objects are preserved; no replacement run is created.")
                 }
             }
             if let run = model.nativeUploadRun,
                !run.items.isEmpty {
                 Table(run.items) {
                     TableColumn("Asset", value: \.assetID)
-                    TableColumn("Stage") { Text($0.workflowStage.label) }
+                    TableColumn("Stage") {
+                        Text(
+                            model.isRunningCatalogRecovery
+                                ? Self.catalogRecoveryStageLabel($0.workflowStage)
+                                : $0.workflowStage.label
+                        )
+                    }
                     TableColumn("Error", value: \.errorText)
                 }
                 .frame(minHeight: 180)
@@ -217,8 +289,10 @@ struct UploadView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Button("Load receipt audit") { Task { await model.loadDeliveryPlan() } }
+                            .disabled(model.isRunningDelivery)
                             .backstageHelp("Load legacy fixture delivery receipts for inspection and recovery planning.")
                         Button("Queue health") { Task { await model.loadUploadHealth() } }
+                            .disabled(model.isRunningDelivery)
                             .backstageHelp("Inspect legacy upload coverage, queue eligibility, and partial delivery health.")
                         Button("Retry legacy failures") { Task { await model.retryDeliveryFailures() } }
                             .disabled(model.isRunningDelivery || model.deliveryFailedIDs.isEmpty)
@@ -238,6 +312,12 @@ struct UploadView: View {
                         Button("Preview adoption") {
                             Task { await model.previewUploadRunAdoption() }
                         }
+                        .disabled(
+                            model.isRunningDelivery
+                                || model.uploadRunID
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                                    .isEmpty
+                        )
                         .backstageHelp("Verify the entered legacy Upload Bridge run and preview exactly which items could be adopted.")
                         Button("Adopt verified run…") { confirmingAdoption = true }
                             .disabled(
@@ -315,30 +395,60 @@ struct UploadView: View {
             Text("The existing R2 objects are checksum-verified before fixture receipts are reconstructed. No client message or publication is triggered.")
         }
         .confirmationDialog(
-            "Upload the selected eligible assets now?",
+            "Upload the selected assets and finish their publication?",
             isPresented: $confirmingSelectedPublication
         ) {
             Button("Upload selection") {
                 Task { await model.publishSelectedNatively() }
             }
-            .backstageHelp("Confirm upload and immediate publication of the selected eligible assets.")
+            .backstageHelp("Confirm upload for the selection and automatic public publication where fixture policy allows it.")
             Button("Cancel", role: .cancel) {}
-                .backstageHelp("Close this confirmation without uploading or publishing the selection.")
+                .backstageHelp("Close this confirmation without uploading or preparing the selection.")
         } message: {
-            Text("Upload equals publication. Verified assets become live immediately in their effective picked fixtures.")
+            Text("For public fixtures, Backstage uploads media, registers the exact public previews, deploys the approved catalog and verifies public access. Private fixtures remain private. An interruption keeps receipts for Retry same run; historical photos are not repaired automatically.")
         }
         .confirmationDialog(
-            "Publish the \(model.nativeUploadPlan?.items.count ?? 0) shown assets now?",
+            "Upload and finish publication for all \(model.nativeUploadPlan?.needsUploadCount ?? 0) eligible assets?",
             isPresented: $confirmingVisiblePublication
         ) {
-            Button("Publish these \(model.nativeUploadPlan?.items.count ?? 0) assets") {
+            Button("Upload all \(model.nativeUploadPlan?.needsUploadCount ?? 0) assets") {
                 Task { await model.publishVisibleNativeWindow() }
             }
-            .backstageHelp("Confirm sequential upload and immediate publication of every asset remaining in the visible tray.")
+            .backstageHelp("Confirm sequential upload and policy-permitted publication across every eligible queue window.")
             Button("Cancel", role: .cancel) {}
-                .backstageHelp("Close this confirmation without publishing the visible upload tray.")
+                .backstageHelp("Close this confirmation without uploading the visible tray.")
         } message: {
-            Text("Backstage will publish exactly the assets remaining in this tray, in sequential batches of up to 50. Successful rows leave the tray; failures remain for retry. Load the next 200 only after this batch is complete.")
+            Text("Backstage continues in sequential batches of up to 50. Public batches include registration, catalog deployment and exact public verification; an unfinished stage stops continuation for Retry same run. Private fixtures remain private. Existing objects and completed receipts are preserved.")
+        }
+        .confirmationDialog(
+            Self.catalogRecoveryConfirmationTitle(
+                count: model.nativeUploadPlan.map {
+                    $0.projectionPendingCount + $0.projectionFailedCount
+                } ?? 0
+            ),
+            isPresented: $confirmingCatalogRecovery
+        ) {
+            Button("Recover catalog entries") {
+                Task { await model.recoverCatalogPreparing() }
+            }
+            .backstageHelp("Confirm bounded catalog-only recovery from exact current checksum-verified R2 receipts.")
+            Button("Cancel", role: .cancel) {}
+                .backstageHelp("Close this confirmation without changing catalog state.")
+        } message: {
+            Text("Backstage verifies each existing R2 object and rebuilds only the missing local catalog entry in batches of 50. It will not upload media. One failed asset remains independently retryable while later assets continue.")
+        }
+        .confirmationDialog(
+            "Deploy the prepared catalog to the public website?",
+            isPresented: $confirmingCatalogDeployment
+        ) {
+            Button("Deploy & verify website") {
+                Task { await model.deployPublicCatalog() }
+            }
+            .backstageHelp("Publish only the exact approved Owner catalog projection and wait for the public website checksum to match.")
+            Button("Cancel", role: .cancel) {}
+                .backstageHelp("Close this confirmation without changing the public website catalog.")
+        } message: {
+            Text("Backstage uses an isolated checkout and publishes only the catalog file. A matching website checksum records catalog deployment, not public photo access. Run Verify public access afterwards; failed checks preserve successful uploads.")
         }
     }
 
@@ -365,6 +475,7 @@ struct UploadView: View {
         _ item: NativeUploadPlanItem,
         direction: OwnerSelectionDirection = .next
     ) {
+        model.nativeUploadStatus = "Preparing the selected Upload photo for Quick Look…"
         let presentationID = quickLook.beginPresentation()
         Task {
             guard let url = await model.prepareNativeUploadQuickLookURL(for: item) else {
@@ -434,8 +545,22 @@ struct UploadView: View {
                         return false
                     }
                     return true
-                }
+                },
+                externalEditors: model.availableExternalEditors,
+                externalEditUnavailableReason: model.externalEdit.activeJob == nil
+                    ? nil
+                    : "Finish or cancel the current external edit first.",
+                onExternalEdit: { assetID, editor in
+                    quickLook.dismiss()
+                    model.requestExternalEdit(with: editor, assetIDs: [assetID])
+                },
+                onChooseExternalEditor: { assetID in
+                    quickLook.dismiss()
+                    model.chooseExternalEditor(for: [assetID])
+                },
+                externalEditActions: model.quickLookExternalEditActions
             )
+            model.nativeUploadStatus = "Quick Look opened for the selected Upload photo."
         }
     }
 

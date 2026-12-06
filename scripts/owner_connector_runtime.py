@@ -22,6 +22,14 @@ PBE_OWNER_WEB_BUNDLE_SCOPE_MANIFEST = "scripts/pbe_owner_web_bundle_paths.txt"
 REQUIRED_RUNTIME_FILES = frozenset(
     {
         "scripts/fixture_pipeline.py",
+        "scripts/fixture_editions.py",
+        "scripts/fixture_edition_uploads.py",
+        "scripts/public_access_verification.py",
+        "scripts/public_publication_state.py",
+        "scripts/public_publication_run.py",
+        "scripts/public_preview_registration.py",
+        "scripts/r2_receipt_verification.py",
+        "scripts/fixture_edition_review.py",
         "scripts/backstage_photos_client.py",
         "scripts/local_server.py",
         "scripts/new_owner_connector.py",

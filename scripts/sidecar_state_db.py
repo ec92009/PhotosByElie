@@ -12,6 +12,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -2365,6 +2366,7 @@ def _upload_bridge_rows(
     limit: int | None = None,
     *,
     include_blocked: bool = False,
+    retry_export_failures: bool = False,
     asset_ids: Iterable[str] | None = None,
     fixture_authorized_asset_ids: Iterable[str] | None = None,
 ) -> list[sqlite3.Row]:
@@ -2378,12 +2380,31 @@ def _upload_bridge_rows(
     if limit is not None and scoped_ids is None:
         limit_sql = "LIMIT ?"
         params = (max(1, min(int(limit or 500), 5000)),)
-    blocked_sql = "" if include_blocked else """
+    retry_block_sql = "AND b.block_reason <> 'export_failed'" if retry_export_failures and scoped_ids else ""
+    blocked_sql = "" if include_blocked else f"""
           AND NOT EXISTS (
             SELECT 1 FROM sidecar_upload_bridge_asset_blocks AS b
             WHERE b.asset_id = m.asset_id AND b.block_state = 'active'
+              {retry_block_sql}
           )
     """
+    external_edit_lock_sql = ""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_edit_asset_locks'"
+    ).fetchone() is not None:
+        external_edit_lock_sql = """
+          AND NOT EXISTS (
+            SELECT 1 FROM external_edit_asset_locks AS edit_lock
+            WHERE edit_lock.asset_id = m.asset_id
+          )
+        """
+    delivery_source_sql = "'' AS source_version_hash"
+    delivery_join_sql = ""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_delivery_state'"
+    ).fetchone() is not None:
+        delivery_source_sql = "COALESCE(delivery.source_version_hash, '') AS source_version_hash"
+        delivery_join_sql = "LEFT JOIN asset_delivery_state AS delivery ON delivery.asset_id = m.asset_id"
     rows = conn.execute(
         f"""
         WITH ranked AS (
@@ -2391,6 +2412,7 @@ def _upload_bridge_rows(
                  a.captured_at, a.indexed_at, a.updated_at AS asset_updated_at, a.missing_at,
                  m.uploaded_at, a.location_label, a.location_keywords_json,
                  d.title, d.keywords_json,
+                 {delivery_source_sql},
                  COALESCE(NULLIF(json_extract(a.raw_json, '$.localIdentifier'), ''), a.asset_id)
                    AS photos_identity,
                  CASE
@@ -2422,6 +2444,7 @@ def _upload_bridge_rows(
           FROM sidecar_mock_uploads AS m
           JOIN sidecar_assets AS a ON a.asset_id = m.asset_id
           JOIN sidecar_decisions AS d ON d.asset_id = m.asset_id
+          {delivery_join_sql}
           WHERE m.mock_state = 'active'
             AND lower(a.source_anchor) NOT LIKE 'legacy-r2:%'
             AND lower(COALESCE(json_extract(a.raw_json, '$.sourceKind'), '')) <> 'legacy_r2'
@@ -2454,6 +2477,7 @@ def _upload_bridge_rows(
               WHERE t.asset_id = m.asset_id AND t.tombstone_state = 'active'
             )
             {blocked_sql}
+            {external_edit_lock_sql}
         )
         SELECT * FROM ranked
         WHERE identity_rank = 1
@@ -2622,10 +2646,11 @@ def _mock_upload_summary(
         )
     ]
     block_summary = _upload_bridge_block_summary(conn, asset_ids=asset_ids)
+    sale_protection = _sale_protection_index(conn)
     planned_key_sets: dict[str, list[dict[str, str]]] = {}
     all_planned_keys: list[dict[str, str]] = []
     for row in rows:
-        _photo_id, keys = _planned_r2_keys(row)
+        _photo_id, keys = _planned_upload_r2_keys(row, sale_protection)
         planned_key_sets[str(row["asset_id"])] = keys
         all_planned_keys.extend(keys)
     current_r2 = _current_r2_objects_for_plan(conn, all_planned_keys)
@@ -2691,8 +2716,9 @@ def upload_bridge_plan(
         planned_key_sets: dict[str, list[dict[str, str]]] = {}
         photo_ids: dict[str, str] = {}
         all_planned_keys: list[dict[str, str]] = []
+        sale_protection = _sale_protection_index(conn)
         for row in rows:
-            photo_id, keys = _planned_r2_keys(row)
+            photo_id, keys = _planned_upload_r2_keys(row, sale_protection)
             asset_id = str(row["asset_id"])
             photo_ids[asset_id] = photo_id
             planned_key_sets[asset_id] = keys
@@ -2773,9 +2799,18 @@ def _run_backstage_photos_materialize_one(
     destination: Path,
     allow_icloud_downloads: bool,
     timeout: int = 1800,
+    source_version_id: str | None = None,
 ) -> dict[str, Any]:
     from legacy_r2_source import reject_legacy_photos_at_root
     reject_legacy_photos_at_root(repo_root, [asset_id])
+    external = _materialize_external_edit_return(
+        repo_root,
+        asset_id=asset_id,
+        destination=destination,
+        source_version_id=source_version_id,
+    )
+    if external is not None:
+        return external
     try:
         return request_export_original(
             asset_id,
@@ -2785,6 +2820,75 @@ def _run_backstage_photos_materialize_one(
         )
     except BackstagePhotosClientError as error:
         raise RuntimeError(f"Backstage original export failed ({error.code}): {error}") from error
+
+
+def _materialize_external_edit_return(
+    repo_root: Path,
+    *,
+    asset_id: str,
+    destination: Path,
+    source_version_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Prefer the exact latest accepted external rendition over the Photos original."""
+    with connect(repo_root) as conn:
+        table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_edit_returns'"
+        ).fetchone()
+        if table is None:
+            return None
+        row = conn.execute(
+            f"""
+            SELECT returned.file_path, returned.checksum_sha256, returned.byte_count,
+                   source.version_id
+            FROM external_edit_returns AS returned
+            JOIN asset_source_versions AS source
+              ON source.version_id = returned.source_version_id
+             AND source.asset_id = returned.destination_asset_id
+            {"" if source_version_id else "JOIN asset_delivery_state AS delivery ON delivery.asset_id=returned.destination_asset_id AND delivery.source_version_hash=returned.source_version_id"}
+            WHERE returned.destination_asset_id = ?
+              AND source.source_exists = 1
+              {"AND source.version_id=?" if source_version_id else "AND source.state IN ('approved', 'live')"}
+            ORDER BY source.created_at DESC, source.version_id DESC
+            LIMIT 1
+            """,
+            (asset_id, source_version_id) if source_version_id else (asset_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    source = Path(str(row["file_path"] or "")).expanduser()
+    if not source.is_file() or source.is_symlink():
+        raise RuntimeError("The accepted external-edit rendition is missing or unsafe.")
+    expected_bytes = int(row["byte_count"] or 0)
+    if expected_bytes <= 0 or source.stat().st_size != expected_bytes:
+        raise RuntimeError("The accepted external-edit rendition size no longer matches its receipt.")
+    digest = hashlib.sha256()
+    with source.open("rb") as reader:
+        while chunk := reader.read(1024 * 1024):
+            digest.update(chunk)
+    checksum = digest.hexdigest()
+    if checksum != str(row["checksum_sha256"] or ""):
+        raise RuntimeError("The accepted external-edit rendition checksum no longer matches its receipt.")
+    destination.mkdir(parents=True, exist_ok=True)
+    destination.chmod(0o700)
+    target = destination / source.name
+    with source.open("rb") as reader, target.open("xb") as writer:
+        shutil.copyfileobj(reader, writer, length=1024 * 1024)
+    target.chmod(0o600)
+    return {
+        "ok": True,
+        "mode": "materialize-external-edit",
+        "materializedCount": 1,
+        "items": [{
+            "status": "materialized",
+            "path": str(target),
+            "filename": source.name,
+            "originalFilename": source.name,
+            "bytes": expected_bytes,
+            "uniformTypeIdentifier": mimetypes.guess_type(source.name)[0] or "application/octet-stream",
+            "checksumSHA256": checksum,
+            "sourceVersionId": str(row["version_id"] or ""),
+        }],
+    }
 
 
 def _first_env(*names: str) -> str:
@@ -2875,6 +2979,7 @@ def _upload_bridge_execute_r2(
     media_type: str,
     artifact_root: Path,
     allow_r2_overwrite: bool = False,
+    reconcile_existing: bool = False,
     backend: str | None = None,
     retries: int = 2,
     request_min_interval: float = 0.75,
@@ -2927,7 +3032,15 @@ def _upload_bridge_execute_r2(
             "backend": selected_backend,
             "existedBeforeUpload": exists,
         }
-        if exists and not allow_r2_overwrite:
+        if bool(key.get("saleProtected")):
+            return position, {
+                **base_result,
+                "status": "protected_sale_reference",
+                "timings": {"totalSeconds": round(time.perf_counter() - key_started, 3)},
+                "error": "completed-sale object keys are immutable and cannot be uploaded or replaced",
+                **({"existing": key.get("existing")} if key.get("existing") else {}),
+            }
+        if exists and not allow_r2_overwrite and not reconcile_existing:
             return position, {
                 **base_result,
                 "status": "skipped_collision",
@@ -2952,10 +3065,25 @@ def _upload_bridge_execute_r2(
                 content_type=content_type,
                 cache_control=cache_control,
             )
+            if reconcile_existing:
+                from r2_receipt_verification import remote_receipt
+                remote = remote_receipt(bucket,object_key,backend=selected_backend,
+                    credentials=(account_id,access_key_id,secret_access_key,endpoint))
+                local_checksum = hashlib.sha256(source_path.read_bytes()).hexdigest()
+                if remote is not None:
+                    if remote != {'bytes':source_path.stat().st_size,'sha256':local_checksum}:
+                        raise ValueError('Existing R2 bytes conflict with this approved source; no overwrite was attempted.')
+                    return position, {**base_result,'status':'uploaded','existedBeforeUpload':True,
+                        'sourcePath':str(source_path),'bytes':remote['bytes'],
+                        'checksumSha256':local_checksum,'remoteChecksumSha256':remote['sha256'],
+                        'remoteVerified':True,'contentType':content_type,'cacheControl':cache_control,
+                        'verificationMethod':'existing-remote-bytes','output':'Reused exact verified object; no PUT.'}
+                if exists:
+                    raise ValueError('Owner inventory expected an object that is now missing; reconcile before uploading.')
             if selected_backend == "s3":
                 _, ok, output = s3_put(
                     upload_item,
-                    retries,
+                    0 if reconcile_existing else retries,
                     DEFAULT_THROTTLE_FILE,
                     request_min_interval,
                     retry_max_delay,
@@ -2965,11 +3093,12 @@ def _upload_bridge_execute_r2(
                     endpoint,
                 )
             else:
-                _, ok, output = wrangler_put(upload_item, retries, DEFAULT_THROTTLE_FILE, request_min_interval, retry_max_delay)
-            local_checksum = hashlib.sha256(source_path.read_bytes()).hexdigest() if ok and source_path.exists() else ""
+                _, ok, output = wrangler_put(upload_item, 0 if reconcile_existing else retries, DEFAULT_THROTTLE_FILE, request_min_interval, retry_max_delay)
+            ambiguous_put = reconcile_existing and not ok
+            local_checksum = hashlib.sha256(source_path.read_bytes()).hexdigest() if source_path.exists() else ""
             remote_checksum = ""
             verification_output = ""
-            if ok:
+            if ok or reconcile_existing:
                 verification_path = artifact_root / ".r2-verification" / bucket / object_key
                 verification_path.parent.mkdir(parents=True, exist_ok=True)
                 if selected_backend == "s3":
@@ -2997,6 +3126,8 @@ def _upload_bridge_execute_r2(
                 if remote_ok and verification_path.is_file():
                     remote_checksum = hashlib.sha256(verification_path.read_bytes()).hexdigest()
                 verification_path.unlink(missing_ok=True)
+            if ambiguous_put and local_checksum and remote_checksum == local_checksum:
+                ok = True  # The write committed but its reply was lost. Never PUT again blindly.
             remote_verified = bool(ok and local_checksum and remote_checksum == local_checksum)
             return position, {
                 **base_result,
@@ -3045,6 +3176,7 @@ def prepare_upload_bridge_execute_batch(
     limit: int = 500,
     spool_root: Path | None = None,
     allow_r2_overwrite: bool = False,
+    retry_export_failures: bool = False,
     asset_ids: Iterable[str] | None = None,
     exclude_asset_ids: Iterable[str] | None = None,
     fixture_authorized_asset_ids: Iterable[str] | None = None,
@@ -3079,6 +3211,8 @@ def prepare_upload_bridge_execute_batch(
         rows = _upload_bridge_rows(
             conn,
             scan_limit,
+            asset_ids=included_asset_ids,
+            retry_export_failures=retry_export_failures,
             fixture_authorized_asset_ids=fixture_authorized_asset_ids,
         )
         if included_asset_ids is not None:
@@ -3130,8 +3264,9 @@ def prepare_upload_bridge_execute_batch(
         planned_key_sets: dict[str, list[dict[str, str]]] = {}
         photo_ids: dict[str, str] = {}
         all_planned_keys: list[dict[str, str]] = []
+        sale_protection = _sale_protection_index(conn)
         for row in rows:
-            photo_id, keys = _planned_r2_keys(row)
+            photo_id, keys = _planned_upload_r2_keys(row, sale_protection)
             asset_id = str(row["asset_id"])
             photo_ids[asset_id] = photo_id
             planned_key_sets[asset_id] = keys
@@ -3378,7 +3513,11 @@ def execute_upload_bridge_batch_item(
             from fixture_pipeline import record_r2_upload_results  # noqa: PLC0415
             record_r2_upload_results(repo_root, str(item.get("assetId") or ""), upload_results)
             timings["r2UploadSeconds"] = round(time.perf_counter() - upload_started, 3)
-            failed_uploads = [result for result in upload_results if result.get("status") == "failed"]
+            failed_uploads = [
+                result
+                for result in upload_results
+                if result.get("status") in {"failed", "protected_sale_reference"}
+            ]
             skipped_uploads = [result for result in upload_results if result.get("status") == "skipped_collision"]
             if failed_uploads:
                 upload_status = "failed"
@@ -3623,8 +3762,9 @@ def run_upload_bridge_export_dry_run(
         planned_key_sets: dict[str, list[dict[str, str]]] = {}
         photo_ids: dict[str, str] = {}
         all_planned_keys: list[dict[str, str]] = []
+        sale_protection = _sale_protection_index(conn)
         for row in rows:
-            photo_id, keys = _planned_r2_keys(row)
+            photo_id, keys = _planned_upload_r2_keys(row, sale_protection)
             asset_id = str(row["asset_id"])
             photo_ids[asset_id] = photo_id
             planned_key_sets[asset_id] = keys
@@ -4978,7 +5118,12 @@ def sidecar_sync_status(repo_root: Path, limit: int = 80) -> dict[str, Any]:
     }
 
 
-def _planned_r2_keys(row: sqlite3.Row, *, include_private_renders: bool = False) -> tuple[str, list[dict[str, str]]]:
+def _planned_r2_keys(
+    row: sqlite3.Row,
+    *,
+    include_private_renders: bool = False,
+    media_id: str = "",
+) -> tuple[str, list[dict[str, str]]]:
     row_keys = set(row.keys())
     from legacy_r2_source import is_legacy_source
     raw = _read_json_text(row["raw_json"], {}) if "raw_json" in row_keys else {}
@@ -4986,7 +5131,7 @@ def _planned_r2_keys(row: sqlite3.Row, *, include_private_renders: bool = False)
         raise ValueError("legacy_r2_source_has_no_photos_capability")
     canonical_anchor = row["r2_source_anchor"] if "r2_source_anchor" in row_keys else ""
     source_anchor = str(canonical_anchor or row["source_anchor"] or f"apple-photos://{row['asset_id']}")
-    photo_id = photo_id_for_source_path(source_anchor)
+    photo_id = str(media_id or photo_id_for_source_path(source_anchor))
     filename = str(row["filename"] or "")
     media_type = str(row["media_type"] or "").casefold()
     is_video = media_type == "video" or Path(filename).suffix.lower() in {".mov", ".mp4", ".m4v"}
@@ -5018,6 +5163,106 @@ def _planned_r2_keys(row: sqlite3.Row, *, include_private_renders: bool = False)
             for product_id in PRIVATE_RENDER_PRODUCTS
         )
     return photo_id, keys
+
+
+def _sale_protection_index(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Return immutable sold versions and object keys, grouped by source asset."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_sale_references'"
+    ).fetchone() is None:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT asset_id, source_version_hash, master_key, derivative_keys_json
+        FROM asset_sale_references
+        ORDER BY asset_id, source_version_hash, order_id
+        """
+    ).fetchall()
+    index: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        asset_id = str(row["asset_id"] or "")
+        source_version = str(row["source_version_hash"] or "")
+        keys = [
+            str(row["master_key"] or ""),
+            *[
+                str(value)
+                for value in _read_json_text(row["derivative_keys_json"], [])
+                if str(value)
+            ],
+        ]
+        entry = index.setdefault(
+            asset_id,
+            {"versions": set(), "keys": set(), "mediaIdsByVersion": {}},
+        )
+        entry["versions"].add(source_version)
+        entry["keys"].update(key for key in keys if key)
+        for key in keys:
+            filename = Path(key).name
+            match = re.match(
+                r"^(.+?)(?:_900|_1800)\.jpg$|^(.+?)_short_5s_720p\.mp4$",
+                filename,
+                re.IGNORECASE,
+            )
+            if match:
+                entry["mediaIdsByVersion"].setdefault(
+                    source_version,
+                    next(value for value in match.groups() if value),
+                )
+                break
+    return index
+
+
+def _planned_upload_r2_keys(
+    row: sqlite3.Row,
+    sale_protection: dict[str, dict[str, Any]],
+    *,
+    include_private_renders: bool = False,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Plan an upload without ever targeting a completed-sale object for replacement."""
+    row_keys = set(row.keys())
+    asset_id = str(row["asset_id"] or "")
+    current_source_version = str(
+        row["source_version_hash"] if "source_version_hash" in row_keys else ""
+    )
+    protected = sale_protection.get(asset_id)
+    media_id = ""
+    replacement_for_sold_delivery = False
+    if protected:
+        media_id = str(
+            protected["mediaIdsByVersion"].get(current_source_version, "")
+        )
+        if not media_id and current_source_version not in protected["versions"]:
+            canonical_anchor = row["r2_source_anchor"] if "r2_source_anchor" in row_keys else ""
+            source_anchor = str(
+                canonical_anchor
+                or row["source_anchor"]
+                or f"apple-photos://{asset_id}"
+            )
+            base_media_id = photo_id_for_source_path(source_anchor)
+            version_basis = current_source_version or ":".join(
+                (
+                    asset_id,
+                    str(row["asset_updated_at"] if "asset_updated_at" in row_keys else ""),
+                    str(row["filename"] or ""),
+                )
+            )
+            version_token = hashlib.sha256(version_basis.encode("utf-8")).hexdigest()[:12]
+            media_id = f"{base_media_id}-v{version_token}"
+            replacement_for_sold_delivery = True
+    planned_media_id, keys = _planned_r2_keys(
+        row,
+        include_private_renders=include_private_renders,
+        media_id=media_id,
+    )
+    protected_keys = protected["keys"] if protected else set()
+    return planned_media_id, [
+        {
+            **key,
+            "saleProtected": str(key["key"]) in protected_keys,
+            "replacementForSoldDelivery": replacement_for_sold_delivery,
+        }
+        for key in keys
+    ]
 
 
 def _current_r2_objects_for_plan(conn: sqlite3.Connection, planned_keys: list[dict[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -5183,8 +5428,9 @@ def mock_upload(
         planned_key_sets: dict[str, list[dict[str, str]]] = {}
         photo_ids: dict[str, str] = {}
         all_planned_keys: list[dict[str, str]] = []
+        sale_protection = _sale_protection_index(conn)
         for row in rows:
-            photo_id, keys = _planned_r2_keys(row)
+            photo_id, keys = _planned_upload_r2_keys(row, sale_protection)
             photo_ids[str(row["asset_id"])] = photo_id
             planned_key_sets[str(row["asset_id"])] = keys
             all_planned_keys.extend(keys)

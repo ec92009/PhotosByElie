@@ -412,7 +412,7 @@ public enum AssetWorkflowStage: String, Codable, Sendable, CaseIterable {
         case .discovered: "Discovered"
         case .undecided: "Undecided"
         case .awaitingReview: "Awaiting Review"
-        case .aiRequested: "AI Requested"
+        case .aiRequested: "Review needed"
         case .proposalReady: "Proposal Ready"
         case .approved: "Approved"
         case .needsUpload: "Needs Upload"
@@ -528,24 +528,6 @@ public enum FixtureCullingSemantics {
     }
 }
 
-public enum FixtureCullingView: String, Codable, Sendable, CaseIterable {
-    case undecided
-    case hidden
-    case picked
-    case allActive = "all-active"
-
-    public var label: String {
-        switch self {
-        case .undecided: "Undecided"
-        case .hidden: "Hidden"
-        case .picked: "Picked"
-        case .allActive: "All Active"
-        }
-    }
-
-    public static var selectableCases: [Self] { [.undecided, .picked, .hidden] }
-}
-
 public enum GalleryEditorialFilter: String, Codable, Sendable, CaseIterable, Identifiable {
     case needsReview = "needs-review"
     case aiRequested = "ai-requested"
@@ -557,7 +539,7 @@ public enum GalleryEditorialFilter: String, Codable, Sendable, CaseIterable, Ide
     public var label: String {
         switch self {
         case .needsReview: "Awaiting Review"
-        case .aiRequested: "AI Requested"
+        case .aiRequested: "Review needed"
         case .proposalAvailable: "Proposal Ready"
         case .approved: "Approved"
         }
@@ -596,6 +578,7 @@ public struct FixtureCullingSummary: Sendable, Equatable {
     public var undecided: Int
     public var picked: Int
     public var hidden: Int
+    public var uploaded: Int
 
     init(json: [String: JSONValue]) {
         filtered = json["filtered"]?.intValue ?? 0
@@ -603,6 +586,7 @@ public struct FixtureCullingSummary: Sendable, Equatable {
         undecided = json["undecided"]?.intValue ?? 0
         picked = json["picked"]?.intValue ?? 0
         hidden = json["hidden"]?.intValue ?? 0
+        uploaded = json["uploaded"]?.intValue ?? 0
     }
 }
 
@@ -691,6 +675,7 @@ public enum FixtureReviewStateFilter: String, Codable, Sendable, CaseIterable, I
     case picked
     case approved
     case hidden
+    case uploaded
 
     public var id: String { rawValue }
 
@@ -699,6 +684,7 @@ public enum FixtureReviewStateFilter: String, Codable, Sendable, CaseIterable, I
         case .picked: "Picked"
         case .approved: "Approved"
         case .hidden: "Hidden"
+        case .uploaded: "Uploaded"
         }
     }
 }
@@ -725,6 +711,7 @@ public struct FixtureReviewItem: Identifiable, Sendable, Equatable {
     public var color: String
     public var placementState: String
     public var editorialState: String
+    public var visualAIRequest: [String: JSONValue]
     public var aiReasons: [String]
     public var aiNote: String
     public var aiAttemptCount: Int
@@ -768,6 +755,7 @@ public struct FixtureReviewItem: Identifiable, Sendable, Equatable {
         color: String = "",
         placementState: String = "picked",
         editorialState: String = "unreviewed",
+        visualAIRequest: [String: JSONValue] = [:],
         aiReasons: [String] = [],
         aiNote: String = "",
         aiAttemptCount: Int = 0,
@@ -814,6 +802,7 @@ public struct FixtureReviewItem: Identifiable, Sendable, Equatable {
         self.color = color
         self.placementState = placementState
         self.editorialState = editorialState
+        self.visualAIRequest = visualAIRequest
         self.aiReasons = aiReasons
         self.aiNote = aiNote
         self.aiAttemptCount = aiAttemptCount
@@ -860,6 +849,7 @@ public struct FixtureReviewItem: Identifiable, Sendable, Equatable {
         color = json["color"]?.stringValue ?? ""
         placementState = json["placementState"]?.stringValue ?? "picked"
         editorialState = json["editorialState"]?.stringValue ?? "unreviewed"
+        visualAIRequest = json["visualAIRequest"]?.objectValue ?? [:]
         aiReasons = json["aiReasons"]?.arrayValue?.compactMap(\.stringValue) ?? []
         aiNote = json["aiNote"]?.stringValue ?? ""
         aiAttemptCount = json["aiAttemptCount"]?.intValue ?? 0
@@ -891,6 +881,7 @@ public struct FixtureReviewSummary: Sendable, Equatable {
     public var unreviewed: Int
     public var requestingAI: Int
     public var proposed: Int
+    public var availableProposals: Int
     public var approved: Int
     public var hidden: Int
     public var countryMissing: Int
@@ -902,12 +893,14 @@ public struct FixtureReviewSummary: Sendable, Equatable {
         proposed: Int,
         approved: Int,
         hidden: Int = 0,
-        countryMissing: Int = 0
+        countryMissing: Int = 0,
+        availableProposals: Int = 0
     ) {
         self.total = total
         self.unreviewed = unreviewed
         self.requestingAI = requestingAI
         self.proposed = proposed
+        self.availableProposals = availableProposals
         self.approved = approved
         self.hidden = hidden
         self.countryMissing = countryMissing
@@ -918,6 +911,7 @@ public struct FixtureReviewSummary: Sendable, Equatable {
         unreviewed = json["unreviewed"]?.intValue ?? 0
         requestingAI = json["requestingAI"]?.intValue ?? 0
         proposed = json["proposed"]?.intValue ?? 0
+        availableProposals = json["availableProposals"]?.intValue ?? 0
         approved = json["approved"]?.intValue ?? 0
         hidden = json["hidden"]?.intValue ?? 0
         countryMissing = json["countryMissing"]?.intValue ?? 0
@@ -982,6 +976,7 @@ public struct FixtureReviewWindow: Sendable, Equatable {
     public var mode: FixtureReviewMode
     public var reviewStateFilters: [String]
     public var proposalAvailableOnly: Bool
+    public var rawBackingOnly: Bool
     public var mediaFilters: [String]
     public var offset: Int
     public var limit: Int
@@ -997,6 +992,7 @@ public struct FixtureReviewWindow: Sendable, Equatable {
         mode: FixtureReviewMode,
         reviewStateFilters: [String] = [],
         proposalAvailableOnly: Bool = false,
+        rawBackingOnly: Bool = false,
         mediaFilters: [String] = ["photos", "videos"],
         offset: Int,
         limit: Int,
@@ -1011,6 +1007,7 @@ public struct FixtureReviewWindow: Sendable, Equatable {
         self.mode = mode
         self.reviewStateFilters = reviewStateFilters
         self.proposalAvailableOnly = proposalAvailableOnly
+        self.rawBackingOnly = rawBackingOnly
         self.mediaFilters = mediaFilters
         self.offset = offset
         self.limit = limit
@@ -1029,6 +1026,7 @@ public struct FixtureReviewWindow: Sendable, Equatable {
         ) ?? .backfill
         reviewStateFilters = json["reviewStateFilters"]?.arrayValue?.compactMap(\.stringValue) ?? []
         proposalAvailableOnly = json["proposalAvailableOnly"]?.boolValue ?? false
+        rawBackingOnly = json["rawBackingOnly"]?.boolValue ?? false
         mediaFilters = json["mediaFilters"]?.arrayValue?.compactMap(\.stringValue)
             ?? ["photos", "videos"]
         offset = json["offset"]?.intValue ?? 0
@@ -1254,6 +1252,9 @@ public struct PhotosIndexReconciliationReport: Sendable, Equatable {
     public var excludedStillFormatCounts: [String: Int]
     public var completedAt: String
     public var checkpointCaptureDate: String
+    public var persistentSync: Bool
+    public var baselineSync: Bool
+    public var recoveredCount: Int
 
     init(json: [String: JSONValue]) {
         mode = json["mode"]?.stringValue ?? ""
@@ -1274,6 +1275,9 @@ public struct PhotosIndexReconciliationReport: Sendable, Equatable {
             }
         completedAt = json["completedAt"]?.stringValue ?? ""
         checkpointCaptureDate = json["discoveryCheckpoint"]?.objectValue?["captureDate"]?.stringValue ?? ""
+        persistentSync = json["persistentSync"]?.boolValue ?? false
+        baselineSync = json["baselineSync"]?.boolValue ?? false
+        recoveredCount = json["recoveredCount"]?.intValue ?? 0
     }
 }
 
@@ -1400,7 +1404,12 @@ public actor FixtureWorkflowService {
         editorialFilters: [GalleryEditorialFilter] = [],
         deliveryFilters: [GalleryDeliveryFilter] = [],
         sourceFilters: [GallerySourceFilter] = [.available],
-        burstsOnly: Bool = false
+        rawBackingOnly: Bool = false,
+        burstsOnly: Bool = false,
+        dateFrom: String = "",
+        dateTo: String = "",
+        megapixelComparison: CullingMegapixelComparison? = nil,
+        megapixelValue: Double? = nil
     ) async throws -> FixtureCullingWindow {
         if let localReviewService,
            let localCullingReader = localReviewService as? any LocalFixtureCullingReading,
@@ -1417,7 +1426,12 @@ public actor FixtureWorkflowService {
                editorialFilters: editorialFilters,
                deliveryFilters: deliveryFilters,
                sourceFilters: sourceFilters,
-               burstsOnly: burstsOnly
+               rawBackingOnly: rawBackingOnly,
+               burstsOnly: burstsOnly,
+               dateFrom: dateFrom,
+               dateTo: dateTo,
+               megapixelComparison: megapixelComparison,
+               megapixelValue: megapixelValue
            ) {
             return localWindow
         }
@@ -1434,7 +1448,12 @@ public actor FixtureWorkflowService {
             "editorialFilters": .array(editorialFilters.map { .string($0.rawValue) }),
             "deliveryFilters": .array(deliveryFilters.map { .string($0.rawValue) }),
             "sourceFilters": .array(sourceFilters.map { .string($0.rawValue) }),
+            "rawBackingOnly": .bool(rawBackingOnly),
             "burstsOnly": .bool(burstsOnly),
+            "dateFrom": .string(dateFrom),
+            "dateTo": .string(dateTo),
+            "megapixelComparison": .string(megapixelComparison?.rawValue ?? ""),
+            "megapixelValue": .number(megapixelValue ?? 0),
         ])
         return FixtureCullingWindow(
             json: result["cullingWindow"]?.objectValue ?? [:]
@@ -1553,6 +1572,7 @@ public actor FixtureWorkflowService {
         mode: FixtureReviewMode = .backfill,
         stateFilters: [String] = ["picked"],
         proposalAvailableOnly: Bool = false,
+        rawBackingOnly: Bool = false,
         mediaFilters: [String] = ["photos"],
         offset: Int = 0,
         limit: Int = 200,
@@ -1565,6 +1585,7 @@ public actor FixtureWorkflowService {
                mode: mode,
                stateFilters: stateFilters,
                proposalAvailableOnly: proposalAvailableOnly,
+               rawBackingOnly: rawBackingOnly,
                mediaFilters: mediaFilters,
                offset: offset,
                limit: limit,
@@ -1577,6 +1598,7 @@ public actor FixtureWorkflowService {
             "reviewMode": .string(mode.rawValue),
             "reviewStateFilters": .array(stateFilters.map(JSONValue.string)),
             "proposalAvailableOnly": .bool(proposalAvailableOnly),
+            "rawBackingOnly": .bool(rawBackingOnly),
             "mediaFilters": .array(mediaFilters.map(JSONValue.string)),
             "offset": .number(Double(max(0, offset))),
             "limit": .number(Double(max(1, min(500, limit)))),
@@ -1598,7 +1620,8 @@ public actor FixtureWorkflowService {
         country: String? = nil,
         proposalID: String? = nil,
         aiReasons: [String] = [],
-        aiNote: String = ""
+        aiNote: String = "",
+        visualAIReasons: [String] = []
     ) async throws -> FixtureReviewResult {
         var extra: [String: JSONValue] = [
             "fixtureId": .string(fixtureID),
@@ -1608,6 +1631,7 @@ public actor FixtureWorkflowService {
             "propagate": .bool(propagate),
             "aiReasons": .array(aiReasons.map(JSONValue.string)),
             "aiNote": .string(aiNote),
+            "visualAIReasons": .array(visualAIReasons.map(JSONValue.string)),
         ]
         if let title {
             extra["title"] = .string(title)
@@ -1651,10 +1675,12 @@ public actor FixtureWorkflowService {
     }
 
     public func aiProposals(
+        fixtureID: String = "",
         assetIDs: [String] = [],
         includeLoaded: Bool = true
     ) async throws -> [FixtureAIProposal] {
         let result = try await run("fixture-ai-proposals-ready", extra: [
+            "fixtureId": .string(fixtureID),
             "assetIds": .array(assetIDs.map(JSONValue.string)),
             "includeLoaded": .bool(includeLoaded),
         ])
@@ -1670,9 +1696,13 @@ public actor FixtureWorkflowService {
         return result["aiProposals"]?.objectValue?["count"]?.intValue ?? 0
     }
 
-    public func startAIPass() async throws -> FixtureAIStatus {
-        _ = try await run("fixture-ai-pass-start", extra: [:])
-        return try await aiStatus()
+    public func startAIPass(trigger: String = "manual", assetIDs: [String]? = nil, fixtureID: String? = nil, sourceVersionIDs: [String: String]? = nil) async throws -> FixtureAIStatus {
+        var extra: [String: JSONValue] = ["trigger": .string(trigger)]
+        if let assetIDs { extra["assetIds"] = .array(assetIDs.map(JSONValue.string)) }
+        if let fixtureID { extra["fixtureId"] = .string(fixtureID) }
+        if let sourceVersionIDs { extra["sourceVersionIds"] = .object(sourceVersionIDs.mapValues(JSONValue.string)) }
+        let result = try await run("fixture-ai-pass-start", extra: extra)
+        return try FixtureAIStatus.claimedStartResult(result)
     }
 
     public func cancelAIPass() async throws -> FixtureAIStatus {

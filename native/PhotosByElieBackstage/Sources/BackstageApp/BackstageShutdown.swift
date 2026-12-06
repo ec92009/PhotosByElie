@@ -37,6 +37,7 @@ struct BackstageShutdownWorkState: Equatable, Sendable {
     var isBackfillingEquipment = false
     var isRunningR2Reconciliation = false
     var isSavingMetadataModelLadder = false
+    var isReconcilingPaidOrderRefund = false
 
     var activeReasons: [String] {
         var reasons: [String] = []
@@ -62,11 +63,12 @@ struct BackstageShutdownWorkState: Equatable, Sendable {
         if isRunningAccess { reasons.append("access update") }
         if isRunningLifecycle { reasons.append("Waste Basket update") }
         if isRunningDelivery { reasons.append("delivery work") }
-        if isRunningNativePublication { reasons.append("publication upload") }
+        if isRunningNativePublication { reasons.append("media upload") }
         if isSyncingPhotos { reasons.append("Apple Photos sync") }
         if isBackfillingEquipment { reasons.append("camera equipment backfill") }
         if isRunningR2Reconciliation { reasons.append("R2 reconciliation") }
         if isSavingMetadataModelLadder { reasons.append("AI model settings save") }
+        if isReconcilingPaidOrderRefund { reasons.append("payment refund reconciliation") }
         return reasons
     }
 
@@ -103,7 +105,7 @@ extension BackstageViewModel {
             isLoadingCullingDecisions: isLoadingCullingDecisions,
             isApplyingCullingDecision: isApplyingCullingDecision,
             isDeferringCullingWasteBasketUndo: !cullingWasteBasketDeferredUndoActionIDs.isEmpty,
-            isRunningReview: isRunningReview,
+            isRunningReview: isRunningReview || isPerformingReviewAI || isApprovingReview,
             isSavingReviewMetadata: hasPendingReviewMetadataAutosave,
             isRunningAIPass: isRunningAIPass,
             isAIPassDetachable: isRunningAIPass && fixtureAIStatus?.active == true,
@@ -114,7 +116,8 @@ extension BackstageViewModel {
             isSyncingPhotos: isSyncingPhotos,
             isBackfillingEquipment: isBackfillingEquipment,
             isRunningR2Reconciliation: isRunningR2Reconciliation,
-            isSavingMetadataModelLadder: isSavingMetadataModelLadder
+            isSavingMetadataModelLadder: isSavingMetadataModelLadder,
+            isReconcilingPaidOrderRefund: isReconcilingPaidOrderRefund
         )
     }
 
@@ -134,9 +137,42 @@ final class BackstageApplicationDelegate: NSObject, NSApplicationDelegate {
     private var model: BackstageViewModel?
     private var terminationCoordinator = BackstageTerminationCoordinator()
     private var drainTask: Task<Void, Never>?
+    private var selectAllMonitor: Any?
 
     func attach(model: BackstageViewModel) {
         self.model = model
+        installSelectAllMonitorIfNeeded()
+    }
+
+    /// Route Command-A to the active workspace even when the Sidebar still
+    /// owns keyboard focus after navigation. Text editors retain native Select
+    /// All so search fields and metadata inputs continue to behave normally.
+    private func installSelectAllMonitorIfNeeded() {
+        guard selectAllMonitor == nil else { return }
+        selectAllMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            [weak self] event in
+            let shortcutModifiers = event.modifierFlags.intersection([
+                .command,
+                .option,
+                .control,
+                .shift,
+            ])
+            guard shortcutModifiers == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "a",
+                  let self,
+                  let model = self.model,
+                  model.currentContentSelectionScope != .none,
+                  !Self.isEditingText(NSApp.keyWindow?.firstResponder)
+            else {
+                return event
+            }
+            model.selectAllCurrentContent()
+            return nil
+        }
+    }
+
+    private static func isEditingText(_ responder: NSResponder?) -> Bool {
+        responder is NSTextView || responder is NSTextField
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -181,6 +217,10 @@ final class BackstageApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         drainTask?.cancel()
         drainTask = nil
+        if let selectAllMonitor {
+            NSEvent.removeMonitor(selectAllMonitor)
+            self.selectAllMonitor = nil
+        }
         model = nil
     }
 }

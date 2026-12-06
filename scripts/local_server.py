@@ -583,7 +583,9 @@ from apple_photos_metadata_writer import BackstagePhotosMetadataAdapter, commit_
 from native_publication_pipeline import (  # noqa: E402
     create_r2_reconciliation_run,
     create_upload_run as create_native_upload_run,
+    recover_r2_reconciliation_runs,
     reconciliation_run_status,
+    record_r2_reconciliation_failure,
     record_photos_sync_snapshot,
     record_sale_reference,
     reconcile_r2_objects,
@@ -592,6 +594,15 @@ from native_publication_pipeline import (  # noqa: E402
     upload_eligibility_plan as native_upload_eligibility_plan,
     upload_run_status as native_upload_run_status,
 )
+from native_asset_publication import (  # noqa: E402
+    catalog_recovery_plan,
+    claim_upload_run_start,
+    create_catalog_recovery_run,
+    reconcile_upload_run_receipts,
+    record_upload_run_failure,
+    retry_sqlite_lock as retry_native_publication_lock,
+)
+from public_catalog_deployment import deploy_public_catalog  # noqa: E402
 
 
 COLLECTION_KEYWORD_TARGETS = {
@@ -3331,14 +3342,52 @@ def _start_photos_sync_run(repo_root: Path, limit: int = 25) -> dict:
     return {**_photos_sync_run_status(repo_root, run_id), "started": True}
 
 
-def _start_requested_ai_pass(repo_root: Path) -> dict:
+def _start_requested_ai_pass(repo_root: Path, trigger: str = "manual", asset_ids: list[str] | None = None, source_version_ids: dict[str, str] | None = None, fixture_id: str | None = None) -> dict:
+    if trigger not in {"manual", "scheduled"}:
+        raise ValueError("AI pass trigger is invalid")
+    if asset_ids is not None and (not isinstance(asset_ids, list) or not asset_ids or any(not isinstance(x, str) or not x for x in asset_ids)):
+        raise ValueError("Perform AI requires explicit selected asset IDs")
     status = ai_run_status(repo_root)
     if status.get("active"):
+        if asset_ids is not None:
+            raise ValueError("Another AI run is active. Retry these photos when it finishes.")
         return {**status, "attached": True, "started": False}
+    # Prepare requested Photos bytes while the app-owned connector still holds
+    # its bounded capability. The detached proposal engine gets no capability.
+    from requested_ai_proposal_pass import (
+        _candidate_rows, _runtime_connection, wait_for_ai_worker_claim, record_ai_start_failure,
+    )
+    from requested_ai_previews import capture_requested_ai_previews
+    with _runtime_connection(repo_root) as connection:
+        candidates = _candidate_rows(connection, repo_root, None, fixture_id)
+        if fixture_id is not None:
+            for asset_id in asset_ids or []:
+                decision = connection.execute("SELECT placement_state,eligibility_state FROM fixture_asset_decisions WHERE fixture_id=? AND asset_id=?", (fixture_id, asset_id)).fetchone()
+                if not decision or tuple(decision) != ("picked", "active"):
+                    raise ValueError("A selected photo is no longer picked in this fixture. Refresh before performing AI.")
+        if source_version_ids is not None:
+            if not isinstance(source_version_ids, dict) or set(source_version_ids) != set(asset_ids or []):
+                raise ValueError("Perform AI source versions must match the selected photos")
+            for asset_id, expected in source_version_ids.items():
+                from fixture_editions import enabled as editions_enabled
+                if editions_enabled(connection):
+                    current = connection.execute("SELECT source_version_id FROM fixture_asset_editions WHERE asset_id=? AND fixture_id=?", (asset_id, fixture_id)).fetchone()
+                else:
+                    current = connection.execute("SELECT version_id FROM asset_source_versions WHERE asset_id=? AND source_exists=1 ORDER BY created_at DESC,version_id DESC LIMIT 1", (asset_id,)).fetchone()
+                if str(current[0] if current else "") != expected:
+                    raise ValueError("A selected photo changed version. Refresh and perform AI on the current photo.")
+    if asset_ids is not None:
+        selected = set(asset_ids)
+        candidates = [item for item in candidates if item["assetId"] in selected]
+        if {item["assetId"] for item in candidates} != selected:
+            raise ValueError("Selected AI photos changed or are unavailable. Refresh and retry.")
+    capture_requested_ai_previews(repo_root, [item["assetId"] for item in candidates
+                                            if not Path(item["previewPath"]).is_file()], **({"fixture_id": fixture_id} if fixture_id else {}))
     log_root = repo_root / ".review-logs" / "requested-ai-runs"
     log_root.mkdir(parents=True, exist_ok=True)
     log_path = log_root / f"manual-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
     log_handle = log_path.open("ab")
+    started_after = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
         process = subprocess.Popen(
             [
@@ -3347,47 +3396,103 @@ def _start_requested_ai_pass(repo_root: Path) -> dict:
                 "--repo-root",
                 str(repo_root),
                 "--trigger",
-                "manual",
+                trigger,
+                "--prepared-assets-stdin",
+                *(["--fixture-id", fixture_id] if fixture_id else []),
             ],
             cwd=repo_root,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        assert process.stdin is not None
+        with process.stdin:
+            process.stdin.write(json.dumps([item["assetId"] for item in candidates]).encode())
+        claimed_status = wait_for_ai_worker_claim(repo_root, process, started_after=started_after)
+    except Exception as error:
+        # Preserve a visible, retryable failure even if the child crashed before
+        # it could create its own durable run. Never copy private child logs.
+        message = f"AI pass startup failed: {error}"
+        failure = record_ai_start_failure(repo_root, [item["assetId"] for item in candidates], trigger, message, fixture_id=fixture_id)
+        if failure.get("active"):
+            return {**failure, "attached": True, "started": False}
+        raise RuntimeError(message) from error
     finally:
         log_handle.close()
     return {
+        **claimed_status,
         "ok": True,
-        "active": True,
-        "attached": False,
+        "attached": bool(claimed_status.get("attached")),
         "started": True,
         "pid": process.pid,
         "logPath": str(log_path),
     }
 
 
-def _start_native_publication_run(repo_root: Path, run_id: str) -> dict:
+def _start_native_publication_run(
+    repo_root: Path,
+    run_id: str,
+    *,
+    retry_failed: bool = False,
+    catalog_recovery: bool = False,
+) -> dict:
+    claim = retry_native_publication_lock(
+        lambda: claim_upload_run_start(
+            repo_root,
+            run_id,
+            retry_failed=retry_failed,
+        )
+    )
+    if not claim.get("claimed"):
+        return {
+            "started": False,
+            "attached": bool(claim.get("attached")),
+            "reason": "The existing upload worker is already running.",
+        }
+    if not catalog_recovery:
+        # Stay in the sealed, app-owned Photos job. A detached child loses the
+        # capability as soon as its launch action exits. The app enqueues this
+        # execution action and polls the already-created durable run separately.
+        from native_asset_publication import execute_native_publication_run
+        try:
+            completed = execute_native_publication_run(repo_root, run_id)
+            giveback = completed.get("photosGiveBack") or {}
+            if giveback.get("ok") is False or int(giveback.get("failedCount") or 0):
+                raise RuntimeError("Upload receipts are saved, but Apple Photos metadata give-back failed. Retry Give Back from Metadata.")
+            return {"started": True, "status": completed.get("status", "completed")}
+        except Exception as error:
+            retry_native_publication_lock(lambda: record_upload_run_failure(repo_root, run_id, str(error)))
+            raise
     log_root = repo_root / ".review-logs" / "native-publication-runs"
     log_root.mkdir(parents=True, exist_ok=True)
     log_path = log_root / f"{run_id}.log"
     log_handle = log_path.open("ab")
     try:
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                str(_connector_runtime_script("native_asset_publication.py")),
-                "--repo-root",
-                str(repo_root),
-                "--run-id",
-                run_id,
-            ],
-            cwd=repo_root,
-            stdin=subprocess.DEVNULL,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        try:
+            command = [
+                    sys.executable,
+                    str(_connector_runtime_script("native_asset_publication.py")),
+                    "--repo-root",
+                    str(repo_root),
+                    "--run-id",
+                    run_id,
+                ]
+            if catalog_recovery:
+                command.append("--catalog-recovery")
+            process = subprocess.Popen(
+                command,
+                cwd=repo_root,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except Exception as error:
+            retry_native_publication_lock(
+                lambda: record_upload_run_failure(repo_root, run_id, str(error))
+            )
+            raise
     finally:
         log_handle.close()
     return {
@@ -3397,38 +3502,79 @@ def _start_native_publication_run(repo_root: Path, run_id: str) -> dict:
     }
 
 
-def _run_r2_reconciliation_task(repo_root: Path, run_id: str, commit: bool) -> None:
-    try:
-        reconcile_r2_objects(
-            repo_root,
-            commit=commit,
-            delete_object=_delete_reconciled_r2_object if commit else None,
-            run_id=run_id,
-        )
-    except Exception as error:  # noqa: BLE001 - persist the failed run for inspection and retry.
-        completed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        with fixture_connect(repo_root) as connection:
-            connection.execute(
-                """
-                UPDATE r2_reconciliation_runs
-                SET status = 'failed', stage = 'Failed', error_text = ?,
-                    completed_at = ?, updated_at = ?
-                WHERE run_id = ?
-                """,
-                (str(error), completed_at, completed_at, run_id),
-            )
-            connection.commit()
+def _r2_reconciliation_worker_alive(pid: int, run_id: str, worker_token: str) -> bool:
+    if pid <= 0 or not run_id or not worker_token:
+        return False
+    completed = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "command="],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    command = (completed.stdout or "").strip()
+    return (
+        completed.returncode == 0
+        and "native_r2_reconciliation.py" in command
+        and f"--run-id {run_id}" in command
+        and f"--worker-token {worker_token}" in command
+    )
 
 
 def _start_r2_reconciliation_run(repo_root: Path, *, commit: bool) -> dict:
-    run = create_r2_reconciliation_run(repo_root, commit=commit)
-    worker = threading.Thread(
-        target=_run_r2_reconciliation_task,
-        args=(repo_root, str(run["runId"]), commit),
-        daemon=True,
+    recovery = recover_r2_reconciliation_runs(
+        repo_root,
+        worker_alive=_r2_reconciliation_worker_alive,
     )
-    worker.start()
-    return {**run, "started": True}
+    if int(recovery.get("activeCount") or 0) > 0 and recovery.get("latestRun"):
+        return {**recovery["latestRun"], "started": False, "attached": True}
+
+    worker_token = uuid.uuid4().hex
+    run = create_r2_reconciliation_run(
+        repo_root,
+        commit=commit,
+        worker_token=worker_token,
+    )
+    run_id = str(run["runId"])
+    log_directory = repo_root / "assets" / "owner-actions" / "r2-reconciliation-runs"
+    log_directory.mkdir(parents=True, exist_ok=True)
+    log_path = log_directory / f"{run_id}.log"
+    log_handle = log_path.open("ab")
+    command = [
+        sys.executable,
+        str(_connector_runtime_script("native_r2_reconciliation.py")),
+        "--repo-root",
+        str(repo_root),
+        "--run-id",
+        run_id,
+        "--worker-token",
+        worker_token,
+    ]
+    if commit:
+        command.append("--commit")
+    try:
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=repo_root,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except Exception as error:
+            record_r2_reconciliation_failure(repo_root, run_id, str(error))
+            raise
+    finally:
+        log_handle.close()
+    return {
+        **reconciliation_run_status(repo_root, run_id),
+        "started": True,
+        "attached": False,
+        "pid": process.pid,
+        "logPath": str(log_path),
+        "recoveredCancelledCount": int(recovery.get("recoveredCancelledCount") or 0),
+        "recoveredFailedCount": int(recovery.get("recoveredFailedCount") or 0),
+    }
 
 
 def _delete_reconciled_r2_object(bucket: str, key: str) -> None:
@@ -3493,6 +3639,11 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
                 media_types=manifest.get("mediaTypes") or [],
                 ratings=manifest.get("ratings") or [],
                 colors=manifest.get("colors") or [],
+                date_from=str(manifest.get("dateFrom") or ""),
+                date_to=str(manifest.get("dateTo") or ""),
+                megapixel_comparison=str(manifest.get("megapixelComparison") or ""),
+                megapixel_value=manifest.get("megapixelValue"),
+                raw_backing_only=bool(manifest.get("rawBackingOnly") or False),
             ),
         })
     elif mode == "fixture-state-apply":
@@ -3522,6 +3673,7 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
                 proposal_available_only=bool(
                     manifest.get("proposalAvailableOnly") or False
                 ),
+                raw_backing_only=bool(manifest.get("rawBackingOnly") or False),
                 media_filters=(
                     manifest.get("mediaFilters")
                     if "mediaFilters" in manifest
@@ -3558,6 +3710,21 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
                 actor="owner-connector",
             ),
         })
+    elif mode == "fixture-visual-repair-configuration":
+        from openai_visual_editor import configuration
+        result.update({"readOnly": True, "visualRepairConfiguration": configuration()})
+    elif mode == "fixture-visual-repair-generate":
+        from production_visual_repair import start_generation
+        result.update({"readOnly": False, "visualRepairProposal": start_generation(
+            repo_root, str(manifest.get("fixtureId") or ""), str(manifest.get("assetId") or ""),
+            str(manifest.get("sourceVersionId") or ""), manifest.get("defectCategories") or [],
+            idempotency_key=str(manifest.get("idempotencyKey") or ""),
+            regenerate=bool(manifest.get("regenerate")),
+        )})
+    elif mode == "fixture-visual-repair-cancel":
+        from production_visual_repair import cancel_generation
+        result.update({"readOnly": False, "visualRepairProposal": cancel_generation(
+            repo_root, str(manifest.get("fixtureId") or ""), str(manifest.get("proposalId") or ""))})
     elif mode == "fixture-visual-repair-proposal-list":
         result.update({
             "readOnly": True,
@@ -3604,6 +3771,7 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
                 repo_root,
                 asset_ids=manifest.get("assetIds") or [],
                 include_loaded=bool(manifest.get("includeLoaded")),
+                fixture_id=manifest.get("fixtureId"),
             ),
         })
     elif mode == "fixture-ai-proposals-load":
@@ -3615,7 +3783,7 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
             ),
         })
     elif mode == "fixture-ai-pass-start":
-        result.update({"readOnly": False, "ai": _start_requested_ai_pass(repo_root)})
+        result.update({"readOnly": False, "ai": _start_requested_ai_pass(repo_root, str(manifest.get("trigger") or "manual"), manifest.get("assetIds"), manifest.get("sourceVersionIds"), manifest.get("fixtureId"))})
     elif mode == "fixture-ai-pass-cancel":
         result.update({"readOnly": False, "ai": request_ai_run_cancel(repo_root)})
     elif mode == "photos-sync-snapshot":
@@ -3687,20 +3855,49 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
             ),
         })
     elif mode == "asset-upload-run-start":
-        upload_run = create_native_upload_run(
+        existing_run_id = str(manifest.get("runId") or "")
+        upload_run = (
+            native_upload_run_status(repo_root, existing_run_id) if existing_run_id
+            else create_native_upload_run(
+                repo_root, manifest.get("assetIds") or [],
+                fixture_id=manifest.get("fixtureId"),
+                limit=int(manifest.get("limit") or 50),
+                concurrency=int(manifest.get("concurrency") or 4),
+            )
+        )
+        background = (
+            _start_native_publication_run(repo_root, str(upload_run["runId"]))
+            if not manifest.get("prepareOnly") and int(upload_run.get("requested", upload_run.get("count", 0)) or 0)
+            else {"started": False, "reason": "Run prepared; execution is a separate app-owned action."}
+        )
+        result.update({"readOnly": False, "uploadRun": {**upload_run, **background}})
+    elif mode == "asset-catalog-recovery-plan":
+        result.update({
+            "readOnly": True,
+            "catalogRecoveryPlan": catalog_recovery_plan(
+                repo_root,
+                str(manifest.get("fixtureId") or ""),
+            ),
+        })
+    elif mode == "asset-catalog-recovery-run-start":
+        recovery_run = create_catalog_recovery_run(
             repo_root,
-            manifest.get("assetIds") or [],
+            str(manifest.get("fixtureId") or ""),
             limit=int(manifest.get("limit") or 50),
             concurrency=int(manifest.get("concurrency") or 4),
         )
         background = (
-            _start_native_publication_run(repo_root, str(upload_run["runId"]))
-            if int(upload_run.get("count") or 0)
-            else {"started": False, "reason": "No approved assets need upload."}
+            _start_native_publication_run(
+                repo_root,
+                str(recovery_run["runId"]),
+                catalog_recovery=True,
+            )
+            if int(recovery_run.get("count") or 0)
+            else {"started": False, "reason": "No exact verified catalog recovery remains."}
         )
         result.update({
             "readOnly": False,
-            "uploadRun": {**upload_run, **background},
+            "uploadRun": {**recovery_run, **background},
         })
     elif mode == "asset-upload-run-status":
         result.update({
@@ -3710,12 +3907,52 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
                 str(manifest.get("runId") or ""),
             ),
         })
+    elif mode == "asset-upload-run-recover":
+        result.update({
+            "readOnly": False,
+            "uploadRecovery": reconcile_upload_run_receipts(repo_root),
+        })
+    elif mode == "asset-upload-run-resume":
+        run_id = str(manifest.get("runId") or "")
+        if run_id.startswith("catrec-"):
+            background = _start_native_publication_run(
+                repo_root,
+                run_id,
+                retry_failed=True,
+                catalog_recovery=True,
+            )
+        else:
+            background = _start_native_publication_run(
+                repo_root,
+                run_id,
+                retry_failed=native_upload_run_status(repo_root, run_id).get("status") != "queued",
+            )
+        result.update({
+            "readOnly": False,
+            "uploadRun": {
+                **native_upload_run_status(repo_root, run_id),
+                **background,
+            },
+        })
     elif mode == "asset-upload-run-cancel":
         result.update({
             "readOnly": False,
             "uploadRun": request_upload_run_cancel(
                 repo_root,
                 str(manifest.get("runId") or ""),
+            ),
+        })
+    elif mode == "public-catalog-deploy":
+        result.update({
+            "readOnly": False,
+            "catalogDeployment": deploy_public_catalog(repo_root),
+        })
+    elif mode == "public-access-verify":
+        from public_access_verification import verify_public_access
+        result.update({
+            "readOnly": False,  # Only the local observation ledger changes.
+            "publicAccessVerification": verify_public_access(
+                repo_root, str(manifest.get("fixtureId") or ""), limit=int(manifest.get("limit") or 20),
             ),
         })
     elif mode == "asset-sale-reference-record":
@@ -3767,6 +4004,14 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
             "reconciliation": request_r2_reconciliation_cancel(
                 repo_root,
                 str(manifest.get("runId") or ""),
+            ),
+        })
+    elif mode == "r2-reconciliation-run-recover":
+        result.update({
+            "readOnly": False,
+            "reconciliationRecovery": recover_r2_reconciliation_runs(
+                repo_root,
+                worker_alive=_r2_reconciliation_worker_alive,
             ),
         })
     elif mode == "fixture-access-effective":
@@ -4230,15 +4475,21 @@ def _new_owner_fixture_pipeline_result(repo_root: Path, action: dict, connector_
         "photos-sync-run-status": "Loaded current Apple Photos sync progress.",
         "photos-sync-run-cancel": "Requested a safe stop after the current Apple Photos checkpoint.",
         "asset-upload-plan": "Loaded the fixture-scoped approved publication queue without changing any asset.",
-        "asset-upload-run-start": "Started a bounded verified upload run. Each successful asset publishes immediately.",
-        "asset-upload-run-status": "Loaded current upload and publication progress.",
+        "asset-upload-run-start": "Started a bounded verified media upload and catalog-preparation run.",
+        "asset-catalog-recovery-plan": "Verified exact existing R2 receipts for catalog-only recovery without uploading media.",
+        "asset-catalog-recovery-run-start": "Started a bounded catalog-only recovery run from exact verified R2 receipts.",
+        "asset-upload-run-status": "Loaded current upload, catalog-preparation, and website-verification progress.",
+        "asset-upload-run-recover": "Reconciled exact terminal upload receipts and surfaced unresolved runs for review.",
+        "asset-upload-run-resume": "Resumed the exact failed upload run without creating a replacement batch.",
         "asset-upload-run-cancel": "Requested a safe stop after currently uploading assets finish.",
+        "public-catalog-deploy": "Deployed the exact Owner catalog projection and recorded website checksum verification.",
         "asset-sale-reference-record": "Protected the exact sold source version and object keys.",
         "r2-reconciliation-plan": "Previewed protected, referenced, quarantined, and deletion-eligible R2 objects.",
         "r2-reconciliation-commit": "Applied the guarded two-pass R2 reconciliation.",
         "r2-reconciliation-run-start": "Started guarded R2 reconciliation with per-object checkpoints.",
         "r2-reconciliation-run-status": "Loaded current R2 reconciliation progress and receipts.",
         "r2-reconciliation-run-cancel": "Requested a safe stop after the current R2 object checkpoint.",
+        "r2-reconciliation-run-recover": "Reconciled interrupted R2 workers and surfaced their durable terminal receipt.",
     }.get(mode, "Fixture operation completed."))
     return {
         "ok": True,
@@ -4266,14 +4517,21 @@ def new_owner_connector_result(repo_root: Path, payload: dict) -> dict:
         "photos-sync-run-cancel",
         "asset-upload-plan",
         "asset-upload-run-start",
+        "asset-catalog-recovery-plan",
+        "asset-catalog-recovery-run-start",
         "asset-upload-run-status",
+        "asset-upload-run-recover",
+        "asset-upload-run-resume",
         "asset-upload-run-cancel",
+        "public-catalog-deploy",
+        "public-access-verify",
         "asset-sale-reference-record",
         "r2-reconciliation-plan",
         "r2-reconciliation-commit",
         "r2-reconciliation-run-start",
         "r2-reconciliation-run-status",
         "r2-reconciliation-run-cancel",
+        "r2-reconciliation-run-recover",
     }:
         return _new_owner_fixture_pipeline_result(repo_root, action, connector_id)
     if mode.startswith("apple-photos-re-"):

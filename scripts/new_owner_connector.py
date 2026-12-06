@@ -30,6 +30,7 @@ import time
 from typing import Any
 import uuid
 from contextlib import contextmanager
+import backstage_photos_job
 from urllib.parse import parse_qs, urlparse
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -82,7 +83,9 @@ ACTION_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
 ACTION_WAKE_GUARD = threading.Lock()
 ACTION_WAKE_ACTIVE: set[str] = set()
 READ_ONLY_FIXTURE_MODES = {
+    "asset-catalog-recovery-plan",
     "asset-upload-plan",
+    "asset-upload-run-status",
     "fixture-access-effective",
     "fixture-ai-proposals-ready",
     "fixture-ai-status",
@@ -103,6 +106,8 @@ READ_ONLY_FIXTURE_MODES = {
     "fixture-state-migration-plan",
     "fixture-tree-list",
     "fixture-upload-health",
+    "fixture-visual-repair-configuration",
+    "fixture-visual-repair-proposal-list",
     "r2-reconciliation-plan",
 }
 LEGACY_SIDECAR_ENABLED = os.environ.get("PBE_ENABLE_LEGACY_SIDECAR", "").strip() == "1"
@@ -751,6 +756,7 @@ def _local_review_action_result(repo_root: Path, payload: dict) -> dict:
                 country=payload.get("country") if "country" in payload else None,
                 proposal_id=str(payload.get("proposalId") or ""),
                 ai_reasons=payload.get("aiReasons") or [],
+                visual_ai_reasons=payload.get("visualAIReasons") or [],
                 ai_note=str(payload.get("aiNote") or ""),
                 actor="owner-backstage",
             )
@@ -1762,16 +1768,24 @@ def _run_repo_json(config: ConnectorConfig, arguments: list[str], timeout: int =
     runtime_arguments = list(arguments)
     if len(runtime_arguments) > 1 and runtime_arguments[1].startswith("scripts/"):
         runtime_arguments[1] = str(_runtime_file(config, runtime_arguments[1]))
-    command = "cd " + shlex.quote(str(config.repo_root)) + " && " + " ".join(
-        shlex.quote(item) for item in runtime_arguments
-    )
+    private_input = backstage_photos_job.credential_input()
+    environment = _sidecar_helper_env(config)
+    if private_input is not None:
+        if len(runtime_arguments) < 2 or Path(runtime_arguments[1]).parent != config.code_root / "scripts":
+            raise RuntimeError("Photos authority can only reach a sealed runtime child")
+        environment["PBE_PHOTOS_JOB_STDIN"] = "1"
+        bootstrap = (
+            "import runpy,sys;sys.path.insert(0,sys.argv[1]);"
+            "import backstage_photos_job;backstage_photos_job.initialize();"
+            "sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')"
+        )
+        command = [sys.executable, "-I", "-S", "-B", "-c", bootstrap,
+                   str(config.code_root / "scripts"), *runtime_arguments[1:]]
+    else:
+        command = runtime_arguments
     completed = subprocess.run(
-        ["/bin/zsh", "-lic", command],
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-        check=False,
-        env=_sidecar_helper_env(config),
+        command, cwd=config.repo_root, text=True, capture_output=True,
+        input=private_input, timeout=timeout, check=False, env=environment,
     )
     output = (completed.stdout or "").strip()
     if completed.returncode != 0:
@@ -2003,8 +2017,10 @@ def execute_action(
         lifecycle_arm = None
         lifecycle_result = None
         retained_local_only_ids: list[str] = []
-        # A selected-row delete names its exact local identities. Preserve the
-        # broad Empty Waste Basket safeguard when no explicit IDs were sent.
+        local_only_empty_ids: list[str] = []
+        # Backstage freezes the exact recoverable membership for both Delete
+        # Selected and confirmed Empty. Keep truly unscoped legacy calls
+        # fail-closed for an all-local-only basket.
         explicitly_scoped_lifecycle = bool(photo_ids)
         active_lifecycle_client = lifecycle_client
         if operation in lifecycle_operations:
@@ -2048,7 +2064,10 @@ def execute_action(
                     raise RuntimeError(
                         "lifecycle batch mixes deployed and local-only assets; submit separate actions"
                     )
-                retained_local_only_ids = list(lifecycle_scope["localOnlyAssetIds"])
+                if explicitly_scoped_lifecycle:
+                    local_only_empty_ids = list(lifecycle_scope["localOnlyAssetIds"])
+                else:
+                    retained_local_only_ids = list(lifecycle_scope["localOnlyAssetIds"])
                 authoritative_ids = list(lifecycle_scope["deployedAssetIds"])
                 arm_request = {
                     "operationId": operation_id,
@@ -2143,6 +2162,29 @@ def execute_action(
         else:
             with _timed_phase(action_timing, "lifecycle.local-moderation"):
                 result = apply_public_photo_moderation(config.repo_root, moderation_payload)
+        if local_only_empty_ids:
+            local_only_payload = dict(moderation_payload)
+            local_only_payload["photo_ids"] = local_only_empty_ids
+            local_only_payload.pop("requestKey", None)
+            local_only_payload["request_key"] = f"{operation_id}:local-only"
+            with _timed_phase(action_timing, "lifecycle.local-only-moderation"):
+                local_only_result = apply_public_photo_moderation(
+                    config.repo_root,
+                    local_only_payload,
+                )
+            result = {
+                **result,
+                "assetIds": list(dict.fromkeys([
+                    *(result.get("assetIds") or []),
+                    *(local_only_result.get("assetIds") or []),
+                ])),
+                "items": [
+                    *(result.get("items") or []),
+                    *(local_only_result.get("items") or []),
+                ],
+                "localOnlyResult": local_only_result,
+            }
+            photo_ids = list(dict.fromkeys([*photo_ids, *local_only_empty_ids]))
         if lifecycle_arm and active_lifecycle_client:
             with _timed_phase(action_timing, "lifecycle.outbox.replay"):
                 replay = drain_deployed_lifecycle_outbox(
@@ -2157,6 +2199,18 @@ def execute_action(
                     "partial": True,
                     "deployedAssetIds": photo_ids,
                     "retainedLocalOnlyAssetIds": retained_local_only_ids,
+                    "reason": "local-only-assets-have-no-cloud-media-evidence",
+                })
+            elif local_only_empty_ids:
+                lifecycle_result.update({
+                    "scope": "mixed",
+                    "partial": False,
+                    "deployedAssetIds": [
+                        asset_id for asset_id in photo_ids
+                        if asset_id not in local_only_empty_ids
+                    ],
+                    "localOnlyTombstonedAssetIds": local_only_empty_ids,
+                    "retainedLocalOnlyAssetIds": [],
                     "reason": "local-only-assets-have-no-cloud-media-evidence",
                 })
         result_payload = {
@@ -2365,10 +2419,19 @@ def _connector_process_lock(config: ConnectorConfig, *, wait_seconds: float = 0.
         handle.close()
 
 
+def _action_is_upload_stop(action: dict) -> bool:
+    """A stop only flips one durable run flag; it must not wait for that run."""
+    payload = action.get("payload") or {}
+    manifest = payload.get("manifest") or {}
+    return (action.get("type") == "sidecar-culling-review"
+            and manifest.get("mode") == "asset-upload-run-cancel"
+            and bool(str(manifest.get("runId") or "").strip()))
+
+
 def process_direct_action(config: ConnectorConfig, client: WorkerClient, action_id: str) -> int:
     """Execute one woken action, allowing read-only work beside maintenance."""
     action = client.action(action_id)
-    if _action_is_read_only(action):
+    if _action_is_read_only(action) or _action_is_upload_stop(action):
         _action, did_process = process_exact_action(config, client, action_id, local_wake=True)
         return int(did_process)
 
@@ -2478,6 +2541,7 @@ def main() -> int:
     # launchd starts with a deliberately small PATH. Keep the normal local
     # toolchain discoverable to child Sidecar and maintenance processes.
     os.environ["PATH"] = _sidecar_helper_env()["PATH"]
+    backstage_photos_job.initialize()
     config = load_config(args.config.expanduser())
     if args.status:
         print(

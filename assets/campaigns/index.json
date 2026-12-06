@@ -1,8 +1,8 @@
 {
   "format": "photosbyelie-campaign-index",
   "schema_version": 1,
-  "generated_at": "2026-11-25T09:59:21.164Z",
-  "campaign_count": 185,
+  "generated_at": "2026-12-06T22:18:37.981Z",
+  "campaign_count": 187,
   "campaigns": [
     {
       "id": "youtube-barcelona-sagrada-familia-2026-11-25",
@@ -287,6 +287,64 @@
       "mtimeMs": 1789843675373
     },
     {
+      "id": "youtube-san-diego-pacific-light-2026-09-15",
+      "source": "YouTube",
+      "title": "San Diego: Bay to La Jolla in Pacific Light",
+      "description": "Twelve photographs follow Pacific light across San Diego: the bayfront skyline, Mission Beach, marina sailboats, the Star of India, La Jolla at sunset and bay night lights. Explore the still photographs behind the film. Music: \"Americana Instrumental 07\" by alanajordan via Pixabay.",
+      "date": "2026-09-15",
+      "href": "./campaign.html?c=youtube-san-diego-pacific-light-2026-09-15",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-san-diego-pacific-light-2026-09-15",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411_900.jpg",
+      "imageAlt": "San Diego Bay Skyline from the Waterfront",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/9ead39ba-77bc-4c27-afdf-5a8f11ce8cda-001-acs4sd6w9eybdeob9-bmyhmfhaa1-d665995f6a_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/ygzdiu1rugsozcretky6f-aae0d283ab_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/810c8f12-6c09-4f0e-87b7-bf4d6dd0f16b-001-aafnyx8lto0nm-0gjd2-5weblq9-06ba88ec8e_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/ww-e935b44212_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/20160830-1256-06307-0fb98d0dc9_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/20161106-1606-28008-8c99b39494_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/20180306-1740-16564-fa700c743c_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "ORbczpzuOgI",
+        "shortId": "byCLz57_WOI",
+        "title": "San Diego: Bay to La Jolla in Pacific Light | Photos By Elie",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/ORbczpzuOgI?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/byCLz57_WOI?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=ORbczpzuOgI",
+        "shortUrl": "https://youtube.com/shorts/byCLz57_WOI",
+        "visibility": "public",
+        "portraitMp4": "./assets/campaign-media/san-diego-2026-09-15-b42ee9f0.mp4",
+        "musicCredit": "Music: \"Americana Instrumental 07\" by alanajordan via Pixabay"
+      },
+      "photoIds": [
+        "4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411",
+        "9ead39ba-77bc-4c27-afdf-5a8f11ce8cda-001-acs4sd6w9eybdeob9-bmyhmfhaa1-d665995f6a",
+        "ygzdiu1rugsozcretky6f-aae0d283ab",
+        "810c8f12-6c09-4f0e-87b7-bf4d6dd0f16b-001-aafnyx8lto0nm-0gjd2-5weblq9-06ba88ec8e",
+        "ww-e935b44212",
+        "20160830-1256-06307-0fb98d0dc9",
+        "20161106-1606-28008-8c99b39494",
+        "20180306-1740-16564-fa700c743c",
+        "5b5e2d32-8292-400c-a226-9f2f851d57fc-001-atirsyw75eid3yzqoknvif9v5up7-3a25cb7d3e",
+        "20180421-1301-11781-9af05e8a71",
+        "20180421-1537-12260-3168497f02",
+        "001-08437559bb"
+      ],
+      "compositePhotoIds": [
+        "4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411",
+        "9ead39ba-77bc-4c27-afdf-5a8f11ce8cda-001-acs4sd6w9eybdeob9-bmyhmfhaa1-d665995f6a",
+        "ygzdiu1rugsozcretky6f-aae0d283ab",
+        "810c8f12-6c09-4f0e-87b7-bf4d6dd0f16b-001-aafnyx8lto0nm-0gjd2-5weblq9-06ba88ec8e"
+      ],
+      "primaryPhotoCount": 12,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1796595509074
+    },
+    {
       "id": "youtube-albi-brick-cathedral-river-light-2026-09-15",
       "source": "YouTube",
       "title": "Albi: Brick Cathedral and River Light",
@@ -513,6 +571,60 @@
       "primaryPhotoCount": 12,
       "relatedPhotoCount": 0,
       "mtimeMs": 1789163869214
+    },
+    {
+      "id": "youtube-cadiz-market-colour-city-life-2026-09-10",
+      "source": "YouTube",
+      "title": "Cádiz: Market Colour and City Life",
+      "description": "Eight photographs explore Cádiz’s central seafood market: Atlantic catch arranged in bright colour, close details and everyday coastal life. Explore the still photographs behind the film. Music: \"Passionate Flamenco Instrumental\" by nickpanekAIassets via Pixabay.",
+      "date": "2026-09-10",
+      "href": "./campaign.html?c=youtube-cadiz-market-colour-city-life-2026-09-10",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-cadiz-market-colour-city-life-2026-09-10",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/001-fa0132915e_900.jpg",
+      "imageAlt": "Cadiz Seafood Market Display",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/001-fa0132915e_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-e18586e43a_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-5ac565421c_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-b4789863d7_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-2ae9cbf3eb_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-80f57211d9_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-7662f42708_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-b19fd18ab0_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "k5jadMibpMA",
+        "shortId": "2966g9LRAJQ",
+        "title": "Cádiz: Market Colour and City Life | Photos By Elie",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/k5jadMibpMA?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/2966g9LRAJQ?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=k5jadMibpMA",
+        "shortUrl": "https://youtube.com/shorts/2966g9LRAJQ",
+        "visibility": "public",
+        "portraitMp4": "./assets/campaign-media/cadiz-2026-09-10-84b80666.mp4",
+        "musicCredit": "Music: \"Passionate Flamenco Instrumental\" by nickpanekAIassets via Pixabay"
+      },
+      "photoIds": [
+        "001-fa0132915e",
+        "001-e18586e43a",
+        "001-5ac565421c",
+        "001-b4789863d7",
+        "001-2ae9cbf3eb",
+        "001-80f57211d9",
+        "001-7662f42708",
+        "001-b19fd18ab0"
+      ],
+      "compositePhotoIds": [
+        "001-fa0132915e",
+        "001-e18586e43a",
+        "001-5ac565421c",
+        "001-b4789863d7"
+      ],
+      "primaryPhotoCount": 8,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1796595509061
     },
     {
       "id": "youtube-alhambra-patterns-quiet-courtyards-2026-09-09",

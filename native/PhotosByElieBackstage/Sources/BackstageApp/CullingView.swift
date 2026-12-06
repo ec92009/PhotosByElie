@@ -22,6 +22,7 @@ private enum CullingQuickLookPresenter {
             model.cullingStatus = "Quick Look opens one selected Culling item at a time."
             return
         }
+        model.cullingStatus = "Preparing the selected Gallery photo for Quick Look…"
         let presentationID = coordinator.beginPresentation()
         Task { [weak model, weak coordinator] in
             guard let model, let coordinator else { return }
@@ -144,8 +145,22 @@ private enum CullingQuickLookPresenter {
                         return false
                     }
                     return true
-                }
+                },
+                externalEditors: model.availableExternalEditors,
+                externalEditUnavailableReason: model.externalEdit.activeJob == nil
+                    ? nil
+                    : "Finish or cancel the current external edit first.",
+                onExternalEdit: { [weak model, weak coordinator] assetID, editor in
+                    coordinator?.dismiss()
+                    model?.requestExternalEdit(with: editor, assetIDs: [assetID])
+                },
+                onChooseExternalEditor: { [weak model, weak coordinator] assetID in
+                    coordinator?.dismiss()
+                    model?.chooseExternalEditor(for: [assetID])
+                },
+                externalEditActions: model.quickLookExternalEditActions
             )
+            model.cullingStatus = "Quick Look opened for the selected Gallery photo."
         }
     }
 
@@ -358,7 +373,7 @@ private enum CullingQuickLookPresenter {
             rating: decision?.rating ?? asset.rating,
             color: decision?.color ?? asset.color,
             state: asset.workflowStage.label,
-            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • H hide • P pick • R return approved to Review • X Waste Basket • \(BackstageQuickLookDecisionRouter.shortcutHint)"
+            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • ⌘A select all shown • H hide • P pick • R return approved to Review • X Waste Basket • \(BackstageQuickLookDecisionRouter.shortcutHint)"
         )
     }
 }
@@ -369,6 +384,7 @@ struct CullingView: View {
     var isPreviewMode = false
     @StateObject private var quickLook = BackstageQuickLookCoordinator()
     @State private var confirmingReturnToReview = false
+    @FocusState private var isGridFocused: Bool
 
     var body: some View {
         GeometryReader { viewport in
@@ -389,6 +405,11 @@ struct CullingView: View {
         .animation(.snappy(duration: 0.24), value: model.isPreviewPanelVisible)
         .onAppear {
             quickLook.activate()
+        }
+        .onChange(of: model.cullingKeyboardFocusRequest) { _, _ in
+            // Quick Look owns its own H/P/U routing and must keep its focus.
+            guard !quickLook.isVisible else { return }
+            isGridFocused = true
         }
         .onDisappear {
             quickLook.deactivate()
@@ -551,6 +572,40 @@ struct CullingView: View {
                 .toggleStyle(.checkbox)
                 .frame(height: CullingCompactControlMetrics.height)
                 .backstageHelp("Show only assets that belong to a capture-time burst. This filter has no mutation shortcut.")
+            HStack(spacing: 4) {
+                Text("Date")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("From", text: $model.galleryDateFrom)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 94)
+                    .accessibilityLabel("Captured from date")
+                TextField("To", text: $model.galleryDateTo)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 94)
+                    .accessibilityLabel("Captured to date")
+            }
+            .frame(height: CullingCompactControlMetrics.height)
+            .backstageHelp("Filter by inclusive capture date. Enter YYYY, YYYY-MM, or YYYY-MM-DD, matching the PBE From and To date fields.")
+            HStack(spacing: 4) {
+                Text("MP")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Megapixel comparison", selection: $model.galleryMegapixelComparison) {
+                    ForEach(CullingMegapixelComparison.allCases) { comparison in
+                        Text(comparison.label).tag(comparison)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 48)
+                TextField("Count", text: $model.galleryMegapixelValue)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 64)
+                    .accessibilityLabel("Megapixel count")
+            }
+            .frame(height: CullingCompactControlMetrics.height)
+            .backstageHelp("Compare each photo's displayed one-decimal megapixel size with this number. Leave the number empty to disable the filter.")
             Menu("Editorial") {
                 ForEach(GalleryEditorialFilter.allCases) { filter in
                     Toggle(
@@ -585,11 +640,14 @@ struct CullingView: View {
                         )
                     )
                 }
+                Divider()
+                Toggle("RAW backing", isOn: $model.galleryRawBackingOnly)
+                    .backstageHelp("Show only photos whose Apple Photos asset includes a RAW original.")
             }
             .accessibilityLabel("Source availability filters")
             Button("Clear filters") { model.clearCullingFilters() }
                 .frame(height: CullingCompactControlMetrics.height)
-                .backstageHelp("Show all Gallery decision states, ratings, colors, and search results.")
+                .backstageHelp("Show all Gallery decision states, dates, megapixel sizes, ratings, colors, and search results.")
         }
         .onChange(of: model.cullingSearch) { _, _ in
             model.scheduleCullingSearchRefresh()
@@ -600,7 +658,14 @@ struct CullingView: View {
         .onChange(of: model.galleryEditorialFilters) { _, _ in model.applyCullingFilters() }
         .onChange(of: model.galleryDeliveryFilters) { _, _ in model.applyCullingFilters() }
         .onChange(of: model.gallerySourceFilters) { _, _ in model.applyCullingFilters() }
+        .onChange(of: model.galleryRawBackingOnly) { _, _ in model.applyCullingFilters() }
         .onChange(of: model.galleryBurstsOnly) { _, _ in model.applyCullingFilters() }
+        .onChange(of: model.galleryDateFrom) { _, _ in model.scheduleCullingSearchRefresh() }
+        .onChange(of: model.galleryDateTo) { _, _ in model.scheduleCullingSearchRefresh() }
+        .onChange(of: model.galleryMegapixelComparison) { _, _ in
+            if model.galleryMegapixelThreshold != nil { model.applyCullingFilters() }
+        }
+        .onChange(of: model.galleryMegapixelValue) { _, _ in model.scheduleCullingSearchRefresh() }
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -611,6 +676,9 @@ struct CullingView: View {
             Text("• \(summary.undecided.formatted()) undecided")
             Text("• \(summary.picked.formatted()) picked")
             Text("• \(summary.rejected.formatted()) hidden")
+            if model.cullingViews.contains(.uploadedWithoutApproval) {
+                Text("• current R2 receipt • missing Picked + Approved")
+            }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -660,69 +728,87 @@ struct CullingView: View {
     }
 
     private var cullingGrid: some View {
-        ScrollViewReader { proxy in
-            cullingGridViewport
-                .onMoveCommand { direction in
-                    moveCullingSelection(direction)
-                    if let focused = model.focusedCullingAssetID {
-                        proxy.scrollTo(focused, anchor: .center)
+        GeometryReader { gridGeometry in
+            let layout = CullingGridLayout.viewport(
+                width: Double(gridGeometry.size.width),
+                requestedColumns: model.cullingGridDensity
+            )
+            ScrollViewReader { proxy in
+                cullingGridViewport(layout: layout)
+                    .onMoveCommand { direction in
+                        moveCullingSelection(direction)
+                        if let focused = model.focusedCullingAssetID {
+                            proxy.scrollTo(focused, anchor: .center)
+                        }
                     }
-                }
-                .modifier(
-                    CullingPrimaryKeyCommands(
-                        model: model,
-                        quickLook: quickLook,
-                        onReturnToReview: requestReturnToReview
+                    .modifier(
+                        CullingPrimaryKeyCommands(
+                            model: model,
+                            quickLook: quickLook,
+                            onReturnToReview: requestReturnToReview
+                        )
                     )
-                )
-                .modifier(CullingDisplayKeyCommands(model: model))
-                .onChange(of: model.cullingScrollTargetID) { _, target in
-                    guard let target else { return }
-                    // Omitting an anchor asks SwiftUI to move only as much as
-                    // needed to reveal the exact card. This keeps Quick Look
-                    // navigation spatially stable instead of recentering every
-                    // already-visible selection.
-                    proxy.scrollTo(target)
-                    model.cullingScrollTargetID = nil
-                }
+                    .modifier(CullingDisplayKeyCommands(model: model))
+                    .onChange(of: model.cullingScrollTargetID) { _, target in
+                        guard let target else { return }
+                        // Omitting an anchor asks SwiftUI to move only as much as
+                        // needed to reveal the exact card. This keeps Quick Look
+                        // navigation spatially stable instead of recentering every
+                        // already-visible selection.
+                        proxy.scrollTo(target)
+                        model.cullingScrollTargetID = nil
+                    }
+            }
+            .frame(
+                width: CGFloat(layout.width),
+                height: gridGeometry.size.height,
+                alignment: .topLeading
+            )
+            .clipped()
         }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipped()
         .layoutPriority(1)
     }
 
-    private var cullingGridViewport: some View {
-        ScrollView {
+    private func cullingGridViewport(layout: CullingGridLayout.Viewport) -> some View {
+        ScrollView(.vertical) {
             if !model.isBlockingFixtureCullingLoad {
-                cullingGridCards
+                cullingGridCards(layout: layout)
             }
         }
         .id(cullingViewportIdentity)
-        .background {
-            GeometryReader { gridGeometry in
-                Color.clear
-                    .onAppear {
-                        updateCullingGridWidth(gridGeometry.size.width)
-                    }
-                    .onChange(of: gridGeometry.size.width) { _, width in
-                        updateCullingGridWidth(width)
-                    }
-            }
+        .frame(width: CGFloat(layout.width), alignment: .topLeading)
+        .clipped()
+        .onAppear {
+            updateCullingGridWidth(CGFloat(layout.contentWidth))
+        }
+        .onChange(of: layout.contentWidth) { _, width in
+            updateCullingGridWidth(CGFloat(width))
         }
         .focusable()
+        .focused($isGridFocused)
         .overlay { cullingGridOverlay }
         .modifier(CullingScrollPhaseObserver(model: model))
     }
 
-    private var cullingGridCards: some View {
+    private func cullingGridCards(layout: CullingGridLayout.Viewport) -> some View {
         LazyVGrid(
             columns: Array(
-                repeating: GridItem(.flexible(minimum: 0), spacing: 8),
-                count: model.cullingGridDensity
+                // Keep grid and card geometry identical so thumbnail aspect
+                // ratios cannot feed a conflicting width back into LazyVGrid.
+                repeating: GridItem(
+                    .fixed(CGFloat(layout.columnWidth)),
+                    spacing: CGFloat(CullingGridLayout.spacing)
+                ),
+                count: layout.columns
             ),
-            spacing: 8
+            spacing: CGFloat(CullingGridLayout.spacing)
         ) {
             ForEach(model.visibleCullingAssets) { asset in
+                let editorIDs = model.cullingSelection.selectedIDs.contains(asset.id)
+                    ? model.selectedCullingAssetIDs
+                    : [asset.id]
                 CullingAssetCard(
                     asset: asset,
                     state: model.cullingStates[asset.id],
@@ -737,10 +823,14 @@ struct CullingView: View {
                     },
                     isSelected: model.cullingSelection.selectedIDs.contains(asset.id),
                     isFocused: model.cullingSelection.focusedID == asset.id,
-                    usesFill: model.cullingUsesFill
+                    usesFill: model.cullingUsesFill,
+                    previewWidth: max(
+                        0,
+                        CGFloat(layout.columnWidth) - 12
+                    )
                 )
                 .frame(
-                    width: CGFloat(model.cullingGridColumnWidth),
+                    width: CGFloat(layout.columnWidth),
                     alignment: .topLeading
                 )
                 .clipped()
@@ -750,6 +840,20 @@ struct CullingView: View {
                     model.clickCullingAsset(asset.id, modifiers: NSEvent.modifierFlags)
                     Task { await model.loadPreview() }
                 }
+                .contextMenu {
+                    Menu(editorIDs.count > 1 ? "Create with…" : "Edit with…") {
+                        ForEach(model.availableExternalEditors) { editor in
+                            Button(editor.name) {
+                                model.requestExternalEdit(with: editor, assetIDs: editorIDs)
+                            }
+                        }
+                        if !model.availableExternalEditors.isEmpty { Divider() }
+                        Button("Choose another app…") {
+                            model.chooseExternalEditor(for: editorIDs)
+                        }
+                    }
+                    .disabled(model.isExternalEditOperationInProgress || model.externalEdit.activeJob != nil)
+                }
                 .modifier(CullingCardVisibilityObserver(
                     model: model, asset: asset, isPreviewMode: isPreviewMode
                 ))
@@ -758,19 +862,15 @@ struct CullingView: View {
         .padding(.horizontal, 6)
         .padding(.top, 12)
         .padding(.bottom, 6)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(width: CGFloat(layout.width), alignment: .topLeading)
+        .clipped()
         .animation(.snappy(duration: 0.24), value: model.cullingGridDensity)
     }
 
     @ViewBuilder
     private var cullingGridOverlay: some View {
         if model.isBlockingFixtureCullingLoad {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Applying filters…")
-                    .fixedSize(horizontal: true, vertical: false)
-            }
+            CullingFilterProgressView()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !model.cullingHiddenMatchViews.isEmpty {
             VStack(spacing: 12) {
@@ -803,7 +903,7 @@ struct CullingView: View {
     }
 
     private func updateCullingGridWidth(_ width: CGFloat) {
-        model.updateCullingGridWidth(Double(width - 12))
+        model.updateCullingGridWidth(Double(width))
     }
 
     private func moveCullingSelection(_ direction: MoveCommandDirection) {
@@ -828,7 +928,7 @@ struct CullingView: View {
             cullingHistoryActions
             cullingStatusFeedback
             cullingOperationProgress
-            Text("P pick • H hide • U clears the selected fixture decision • R returns approved assets to Review after confirmation • X Waste Basket • Rating slider 0–5 • Color buttons and 6–9 toggle • +/− density • Z fit/fill • Space Quick Look • ⌘Z undo")
+            Text("⌘A select all shown • P pick • H hide • U clears the selected fixture decision • R returns approved assets to Review after confirmation • X Waste Basket • Rating slider 0–5 • Color buttons and 6–9 toggle • +/− density • Z fit/fill • Space Quick Look • ⌘Z undo")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
@@ -861,21 +961,21 @@ struct CullingView: View {
                 Task { await model.applyPickShortcut(.pick) }
             }
             .frame(height: CullingCompactControlMetrics.height)
-            .disabled(model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
+            .disabled(model.isPhotosMaintenanceActive || model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
             .accessibilityLabel("P Pick selected items")
             .backstageHelp("Instantly pick the explicit selection in the current fixture. The existing audited fixture writer reports affected, skipped, and failed items.")
             Button("H Hide") {
                 Task { await model.applyPickShortcut(.reject) }
             }
             .frame(height: CullingCompactControlMetrics.height)
-            .disabled(model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
+            .disabled(model.isPhotosMaintenanceActive || model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
             .accessibilityLabel("H Hide selected items")
             .backstageHelp("Instantly hide the explicit selection from the current fixture. This remains fixture-local and reversible with session Undo.")
             Button("U \(model.cullingClearDecisionLabel)") {
                 Task { await model.applyPickShortcut(.unpick) }
             }
             .frame(height: CullingCompactControlMetrics.height)
-            .disabled(!model.canClearCullingDecision || model.isApplyingCullingDecision)
+            .disabled(model.isPhotosMaintenanceActive || !model.canClearCullingDecision || model.isApplyingCullingDecision)
             .accessibilityLabel("U \(model.cullingClearDecisionLabel) selected items")
             .accessibilityValue(
                 model.cullingSelection.selectedIDs.isEmpty
@@ -943,7 +1043,7 @@ struct CullingView: View {
             ))
         }
         .buttonStyle(.plain)
-        .disabled(model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
+        .disabled(model.isPhotosMaintenanceActive || model.cullingSelection.selectedIDs.isEmpty || model.isApplyingCullingDecision)
         .accessibilityLabel("Assign \(color.label) color")
         .accessibilityValue(isSelected
             ? "Applied to every selected asset; press again to clear."
@@ -981,14 +1081,10 @@ struct CullingView: View {
                 .foregroundStyle(.secondary)
             Button("Undo") { Task { await model.undoLastCullingDecision() } }
                 .keyboardShortcut("z", modifiers: .command)
-                .disabled(model.cullingHistory.isEmpty)
+                .disabled(model.isPhotosMaintenanceActive || model.cullingHistory.isEmpty || model.isApplyingCullingDecision)
                 .backstageHelp("Reverse the most recent Culling change made during this Backstage session.")
             cullingHistoryLabel
             Spacer()
-            if !model.cullingSelection.selectedIDs.isEmpty {
-                Button("Clear selection") { model.clearCullingSelection() }
-                    .backstageHelp("Deselect every currently selected Culling asset without changing any decisions.")
-            }
         }
     }
 
@@ -1071,7 +1167,12 @@ struct CullingView: View {
             model.galleryEditorialFilters.map(\.rawValue).sorted().joined(separator: ","),
             model.galleryDeliveryFilters.map(\.rawValue).sorted().joined(separator: ","),
             model.gallerySourceFilters.map(\.rawValue).sorted().joined(separator: ","),
+            model.galleryRawBackingOnly ? "raw" : "any-format",
             model.galleryBurstsOnly ? "bursts" : "all-captures",
+            model.galleryDateFrom,
+            model.galleryDateTo,
+            model.galleryMegapixelComparison.rawValue,
+            model.galleryMegapixelValue,
             model.cullingSearch,
             model.cullingRatingFilters.sorted().map(String.init).joined(separator: ","),
             model.cullingColorFilters.map(\.rawValue).sorted().joined(separator: ","),
@@ -1094,7 +1195,10 @@ struct CullingView: View {
                     guard let directory = chooseExportDirectory() else { return }
                     Task { await model.exportSelected(to: directory) }
                 }
-                .disabled(model.cullingSelection.selectedIDs.isEmpty)
+                .disabled(
+                    model.cullingSelection.selectedIDs.isEmpty
+                        || model.isPhotoLibraryOperationInProgress
+                )
                 .backstageHelp("Choose a destination for verified original resources from the explicit Gallery selection; this does not upload or publish them.")
             }
             .disabled(model.cullingSelection.selectedIDs.isEmpty)
@@ -1108,6 +1212,7 @@ struct CullingView: View {
             Button("Allow Photos") {
                 Task { await model.authorizeAndLoadPhotos() }
             }
+            .disabled(model.isPhotoLibraryOperationInProgress)
             .backstageHelp("Request Photos permission for Backstage and load the available local library previews.")
             Button {
                 Task {
@@ -1121,31 +1226,31 @@ struct CullingView: View {
                     HStack(spacing: 6) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("Discovering recent Photos…")
+                        Text("Syncing Apple Photos…")
                     }
                 } else {
                     Text("Refresh & discover")
                 }
             }
-            .disabled(model.isLoadingPhotos || model.isReconcilingPhotosIndex)
+            .disabled(model.isPhotoLibraryOperationInProgress)
             .accessibilityLabel(
                 model.isLoadingPhotos || model.isReconcilingPhotosIndex
-                    ? "Discovering recent Photos"
-                    : "Refresh previews and discover recent Photos"
+                    ? "Syncing Apple Photos"
+                    : "Refresh previews and sync Apple Photos"
             )
-            .backstageHelp("Refresh local previews, resume recent-photo discovery from the durable Owner checkpoint, and reload Gallery. A seven-day overlap safely rechecks the boundary without changing decisions.")
+            .backstageHelp("Sync additions and changes from Apple Photos using PBB's own checkpoint, regardless of capture date. The first pass inventories the entire library and recovers previously missed supported photos. Full library audit rebuilds that inventory. Existing decisions are preserved.")
             Button {
                 Task { await model.reconcilePhotosLibraryIndex() }
             } label: {
                 if model.isReconcilingPhotosIndex {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel("Reconciling complete Photos library")
+                        .accessibilityLabel("Apple Photos sync in progress")
                 } else {
                     Text("Full library audit")
                 }
             }
-            .disabled(model.isLoadingPhotos || model.isReconcilingPhotosIndex)
+            .disabled(model.isPhotoLibraryOperationInProgress)
             .backstageHelp("Explicitly audit the complete Photos library and reconcile unavailable assets. This maintenance pass can take several minutes and does not change existing decisions.")
         }
     }
@@ -1248,8 +1353,40 @@ struct CullingView: View {
     }
 }
 
-private extension FixtureAsset {
-    var galleryStateBadges: [String] { [workflowStage.label] }
+private struct CullingFilterProgressView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSpinning = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .stroke(.secondary.opacity(0.22), lineWidth: 4)
+                Circle()
+                    .trim(from: 0.08, to: 0.72)
+                    .stroke(
+                        .secondary,
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                    )
+            }
+            .frame(width: 34, height: 34)
+            .rotationEffect(.degrees(isSpinning ? 360 : 0))
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .linear(duration: 0.85).repeatForever(autoreverses: false),
+                value: isSpinning
+            )
+            .accessibilityHidden(true)
+
+            Text("Applying filters…")
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .onAppear { isSpinning = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Applying filters")
+        .accessibilityValue("In progress")
+    }
 }
 
 private struct CullingPrimaryKeyCommands: ViewModifier {
@@ -1396,107 +1533,12 @@ private struct CullingAssetCard: View {
     var isSelected: Bool
     var isFocused: Bool
     var usesFill: Bool
+    var previewWidth: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Group {
-                if let thumbnail {
-                    Image(nsImage: thumbnail)
-                        .resizable()
-                        .aspectRatio(contentMode: usesFill ? .fill : .fit)
-                } else if let thumbnailFailure {
-                    VStack(spacing: 5) {
-                        Image(systemName: thumbnailFailure.systemImage)
-                            .font(.title2)
-                        Text(thumbnailFailure.title)
-                            .font(.caption2.weight(.semibold))
-                        Text(thumbnailFailure.detail)
-                            .font(.caption2)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(3)
-                        Button(thumbnailFailure.actionTitle) {
-                            if thumbnailFailure.offersPhotosAccess {
-                                onAllowPhotos()
-                            } else {
-                                onRetryThumbnail()
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .backstageHelp(
-                            thumbnailFailure.offersPhotosAccess
-                                ? "Request Photos permission for Backstage, then retry this thumbnail."
-                                : "Retry loading this individual Photos thumbnail without changing its culling decision."
-                        )
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(
-                        "\(thumbnailFailure.title). \(thumbnailFailure.detail)"
-                    )
-                } else {
-                    VStack(spacing: 5) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Loading preview…")
-                            .font(.caption2)
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .aspectRatio(4 / 3, contentMode: .fit)
-            .background(.quaternary.opacity(0.45))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .clipped()
-            .saturation(isHidden ? 0 : 1)
-            .overlay(alignment: .topTrailing) {
-                if isPicked {
-                    Image(systemName: "flag.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.blue, in: Circle())
-                        .padding(6)
-                        .accessibilityLabel("Picked")
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(asset.galleryStateBadges, id: \.self) { badge in
-                        Text(badge)
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .foregroundStyle(.white)
-                            .background(.black.opacity(0.72), in: Capsule())
-                    }
-                }
-                .padding(6)
-            }
-            HStack(spacing: 5) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(asset.title.isEmpty ? asset.filename : asset.title)
-                        .lineLimit(1)
-                        .font(.caption.weight(.semibold))
-                    if !asset.title.isEmpty {
-                        Text(asset.filename)
-                            .lineLimit(1)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 2)
-                Text(starLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Circle()
-                    .fill(color(state?.color ?? ""))
-                    .overlay(Circle().stroke(.secondary.opacity(0.5)))
-                    .frame(width: 11, height: 11)
-            }
+            previewWell
+            metadataRow
         }
         .padding(6)
         .background(
@@ -1512,6 +1554,118 @@ private struct CullingAssetCard: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var previewWell: some View {
+        ZStack {
+            Rectangle().fill(.quaternary.opacity(0.45))
+            previewContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: previewWidth, height: previewWidth * 3 / 4)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .clipped()
+        .saturation(isHidden ? 0 : 1)
+        .overlay(alignment: .topTrailing) { pickedBadge }
+        .overlay(alignment: .topLeading) { galleryStateBadges }
+    }
+
+    @ViewBuilder
+    private var pickedBadge: some View {
+        if isPicked {
+            Image(systemName: "flag.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(6)
+                .background(.blue, in: Circle())
+                .padding(6)
+                .accessibilityLabel("Picked")
+        }
+    }
+
+    private var galleryStateBadges: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(asset.galleryStateBadges, id: \.self) { badge in
+                Text(badge)
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(.white)
+                    .background(.black.opacity(0.72), in: Capsule())
+            }
+        }
+        .padding(6)
+    }
+
+    private var metadataRow: some View {
+        HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(asset.title.isEmpty ? asset.filename : asset.title)
+                    .lineLimit(1)
+                    .font(.caption.weight(.semibold))
+                if !asset.title.isEmpty {
+                    Text(asset.filename)
+                        .lineLimit(1)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 2)
+            Text(starLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Circle()
+                .fill(color(state?.color ?? ""))
+                .overlay(Circle().stroke(.secondary.opacity(0.5)))
+                .frame(width: 11, height: 11)
+        }
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
+        if let thumbnail {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: usesFill ? .fill : .fit)
+        } else if let thumbnailFailure {
+            VStack(spacing: 5) {
+                Image(systemName: thumbnailFailure.systemImage)
+                    .font(.title2)
+                Text(thumbnailFailure.title)
+                    .font(.caption2.weight(.semibold))
+                Text(thumbnailFailure.detail)
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                Button(thumbnailFailure.actionTitle) {
+                    if thumbnailFailure.offersPhotosAccess {
+                        onAllowPhotos()
+                    } else {
+                        onRetryThumbnail()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .backstageHelp(
+                    thumbnailFailure.offersPhotosAccess
+                        ? "Request Photos permission for Backstage, then retry this thumbnail."
+                        : "Retry loading this individual Photos thumbnail without changing its culling decision."
+                )
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(
+                "\(thumbnailFailure.title). \(thumbnailFailure.detail)"
+            )
+        } else {
+            VStack(spacing: 5) {
+                Image(systemName: "photo")
+                    .font(.title3)
+                Text("Loading preview…")
+                    .font(.caption2)
+            }
+            .foregroundStyle(.secondary)
+        }
     }
 
     private var starLabel: String {

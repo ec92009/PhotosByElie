@@ -21,6 +21,7 @@ private enum ReviewQuickLookPresenter {
             model.reviewStatus = "Quick Look opens one selected Review item at a time."
             return
         }
+        model.reviewStatus = "Preparing the selected Review photo for Quick Look…"
         let presentationID = coordinator.beginPresentation()
         Task { [weak model, weak coordinator] in
             guard let model, let coordinator else { return }
@@ -35,7 +36,7 @@ private enum ReviewQuickLookPresenter {
                 metadata: prepared.map(\.1),
                 presentation: presentationID,
                 onShortcut: { [weak model, weak coordinator] shortcut, assetID in
-                    guard let model, let coordinator, !model.isRunningReview else {
+                    guard let model, let coordinator, !model.isReviewMutationBlocked else {
                         return false
                     }
                     if BackstageQuickLookDecisionRouter.handle(
@@ -96,8 +97,22 @@ private enum ReviewQuickLookPresenter {
                         return false
                     }
                     return true
-                }
+                },
+                externalEditors: model.availableExternalEditors,
+                externalEditUnavailableReason: model.externalEdit.activeJob == nil
+                    ? nil
+                    : "Finish or cancel the current external edit first.",
+                onExternalEdit: { [weak model, weak coordinator] assetID, editor in
+                    coordinator?.dismiss()
+                    model?.requestExternalEdit(with: editor, assetIDs: [assetID])
+                },
+                onChooseExternalEditor: { [weak model, weak coordinator] assetID in
+                    coordinator?.dismiss()
+                    model?.chooseExternalEditor(for: [assetID])
+                },
+                externalEditActions: model.quickLookExternalEditActions
             )
+            model.reviewStatus = "Quick Look opened for the selected Review photo."
         }
     }
 
@@ -209,8 +224,8 @@ private enum ReviewQuickLookPresenter {
             ),
             rating: item.rating,
             color: item.color,
-            state: item.workflowStage.label,
-            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • A approve • H hide • X Waste Basket • U unpick • \(BackstageQuickLookDecisionRouter.shortcutHint) • ⌘Z undo"
+            state: item.reviewStatusLabel,
+            shortcutHint: "Shortcuts: ←/→/↑/↓ navigate • ⌘A select all shown • A approve • H hide • X Waste Basket • U unpick • \(BackstageQuickLookDecisionRouter.shortcutHint) • ⌘Z undo"
         )
     }
 }
@@ -226,11 +241,8 @@ struct ReviewView: View {
     @State private var visualComparisonTarget: ReviewVisualComparisonTarget?
 
     private func openReviewPreview() {
-        if model.isREReviewScope {
-            guard let item = model.focusedReviewItem else {
-                model.reviewStatus = "Select a Review item before opening comparison."
-                return
-            }
+        if let item = model.focusedReviewItem,
+           model.renderedVisualRepairProposal(for: item) != nil {
             visualComparisonTarget = ReviewVisualComparisonTarget(id: item.id)
         } else {
             ReviewQuickLookPresenter.present(model: model, coordinator: quickLook)
@@ -263,6 +275,7 @@ struct ReviewView: View {
                             model.reviewWindowOffset = 0
                             Task { await model.loadFixtureReviewWindow() }
                         }
+                        .disabled(model.isRunningReview)
                         .backstageHelp("Run the current search across the complete Review queue and return to its first page.")
                         Button("Refresh") {
                             Task { await model.loadFixtureReviewWindow() }
@@ -280,8 +293,7 @@ struct ReviewView: View {
                     FlowLayout(spacing: 10) {
                         Text("\(summary.total.formatted()) matching")
                         Text("\(summary.unreviewed.formatted()) awaiting Review")
-                        Text("\(summary.requestingAI.formatted()) AI requested")
-                        Text("\(summary.proposed.formatted()) proposal ready")
+                        Text("\(summary.availableProposals.formatted()) proposal ready")
                         if model.reviewMode == .full {
                             Text("\(summary.approved.formatted()) approved")
                             Text("\(summary.hidden.formatted()) hidden")
@@ -290,10 +302,19 @@ struct ReviewView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                if model.reviewProposalAvailableOnly {
+                    Button("Include photos without proposals") {
+                        model.reviewProposalAvailableOnly = false
+                        model.reviewWindowOffset = 0
+                        Task { await model.loadFixtureReviewWindow() }
+                    }
+                    .disabled(model.isRunningReview)
+                    .backstageHelp("Turn off Proposal Available while preserving the other Review filters.")
+                }
                 HStack(spacing: 10) {
                     if model.readyAIProposalCount > 0 {
                         Label(
-                            "\(model.readyAIProposalCount.formatted()) proposal\(model.readyAIProposalCount == 1 ? "" : "s") available",
+                            "\(model.readyAIProposalCount.formatted()) proposal\(model.readyAIProposalCount == 1 ? "" : "s") available in this view",
                             systemImage: "sparkles"
                         )
                         .font(.callout.weight(.semibold))
@@ -303,31 +324,25 @@ struct ReviewView: View {
                         Button("Replace \(model.reviewProposalConflictIDs.count) conflicting draft\(model.reviewProposalConflictIDs.count == 1 ? "" : "s")") {
                             Task { await model.loadAIProposals(replacingConflicts: true) }
                         }
+                        .disabled(model.isLoadingAIProposals || model.isRunningReview)
                         .tint(.orange)
                         .backstageHelp("Replace the listed local conflicting drafts with the latest completed AI proposals.")
                     }
                     Spacer()
-                    Button(model.isRunningAIPass ? "AI pass running…" : "Run AI pass now") {
-                        Task { await model.runAIProposalPass() }
-                    }
-                    .disabled(!model.canRunAIProposalPass)
-                    .backstageHelp("Start the prepared AI proposal pass for assets currently requesting AI review.")
-                    if model.fixtureAIStatus?.active == true {
-                        Button("Cancel") {
-                            Task { await model.cancelAIProposalPass() }
-                        }
-                        .backstageHelp("Request cancellation of the AI proposal pass currently in progress.")
-                    }
                 }
-                BackstageFeedbackView(
-                    message: model.aiProposalStatus,
-                    isWorking: model.isRunningAIPass || model.fixtureAIStatus?.active == true
-                )
-                if let run = model.fixtureAIStatus?.run, model.fixtureAIStatus?.active == true {
-                    ProgressView(
-                        value: Double(run.processed),
-                        total: Double(max(1, run.requested))
-                    )
+                if let batch = model.reviewAIBatch, batch.work.fixtureID == model.selectedFixtureID {
+                    Text(batch.summary)
+                        .font(.callout).monospacedDigit()
+                        .accessibilityIdentifier("review-ai-batch-progress")
+                }
+                if !model.reviewAIExecutionStatus.isEmpty {
+                    BackstageFeedbackView(message: model.reviewAIExecutionStatus,
+                        isWorking: model.isPerformingReviewAI)
+                }
+                if model.reviewAIRetry?.fixtureID == model.selectedFixtureID {
+                    Button("Retry failed AI") { model.performReviewAI(retry: true) }
+                        .disabled(model.isReviewMutationBlocked || model.isAIPassActive)
+                        .backstageHelp("Retry only incomplete parts of the previous AI run, retaining successful results.")
                 }
                 HStack(spacing: 10) {
                     if let window = model.fixtureReviewWindow {
@@ -359,6 +374,9 @@ struct ReviewView: View {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(model.reviewItems) { item in
+                                let editorIDs = model.reviewSelection.selectedIDs.contains(item.id)
+                                    ? model.selectedReviewAssetIDs
+                                    : [item.id]
                                 ReviewAssetRow(
                                     item: item,
                                     proposalDraft: model.reviewProposalDrafts[item.id],
@@ -367,14 +385,38 @@ struct ReviewView: View {
                                     isFocused: model.reviewSelection.focusedID == item.id,
                                     hasDraftAIReason: false,
                                     hasProposalDraft: model.hasProposalDraft(for: item.id),
-                                    hasProposalConflict: model.reviewProposalConflictIDs.contains(item.id)
+                                    hasProposalConflict: model.reviewProposalConflictIDs.contains(item.id),
+                                    afterFailed: model.pendingReviewAfter(for: item).map {
+                                        ["failed", "cancelled"].contains($0.generationState)
+                                    } ?? false,
+                                    compare: model.renderedVisualRepairProposal(for: item) != nil ? {
+                                        guard model.renderedVisualRepairProposal(for: item) != nil else { return }
+                                        model.clickReviewItem(item.id, modifiers: [])
+                                        visualComparisonTarget = ReviewVisualComparisonTarget(id: item.id)
+                                    } : nil
                                 )
                                 .id(item.id)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     model.clickReviewItem(item.id, modifiers: NSEvent.modifierFlags)
                                 }
-                                .onAppear {
+                                .contextMenu {
+                                    Menu(editorIDs.count > 1 ? "Create with…" : "Edit with…") {
+                                        ForEach(model.availableExternalEditors) { editor in
+                                            Button(editor.name) {
+                                                model.requestExternalEdit(with: editor, assetIDs: editorIDs)
+                                            }
+                                            .backstageHelp("Send the selected Review source or sources to this external editor.")
+                                        }
+                                        if !model.availableExternalEditors.isEmpty { Divider() }
+                                        Button("Choose another app…") {
+                                            model.chooseExternalEditor(for: editorIDs)
+                                        }
+                                        .backstageHelp("Choose another installed editor for the selected Review source or sources.")
+                                    }
+                                    .disabled(model.isExternalEditOperationInProgress || model.externalEdit.activeJob != nil)
+                                }
+                                .task(id: item.sourceVersionID) {
                                     guard !isPreviewMode else { return }
                                     model.requestReviewThumbnail(for: item)
                                 }
@@ -402,7 +444,7 @@ struct ReviewView: View {
                         if press.modifiers.contains(.command) {
                             model.selectAllReviewItems()
                         } else {
-                            Task { await model.applyReviewAction(.approve) }
+                            model.beginReviewApproval()
                         }
                         return .handled
                     }
@@ -439,9 +481,13 @@ struct ReviewView: View {
                                   model.fixtureReviewWindow != nil,
                                   model.reviewItems.isEmpty {
                             ContentUnavailableView(
-                                "Review queue is clear",
-                                systemImage: "checkmark.circle",
-                                description: Text("Picked photos appear here until approved or hidden.")
+                                "No photos match these filters",
+                                systemImage: "line.3.horizontal.decrease.circle",
+                                description: Text(model.reviewProposalAvailableOnly
+                                    ? "Turn off Proposal Available to include photos without completed proposals."
+                                    : model.reviewStateFilters.contains(.approved) && !model.reviewStateFilters.contains(.uploaded)
+                                        ? "Approved shows photos awaiting upload. Select Uploaded to see completed uploads, or check the other filters."
+                                        : "Check the selected fixture, states, search, and RAW filter.")
                             )
                         }
                     }
@@ -459,6 +505,51 @@ struct ReviewView: View {
                     }
                     .disabled(model.isRunningReview || model.selectedReviewAssetIDs.isEmpty)
                     .backstageHelp("Open the selected Review asset in Gallery while preserving its current selection and workflow state.")
+                    Menu(model.selectedReviewAssetIDs.count > 1 ? "Create with…" : "Edit with…") {
+                        ForEach(model.availableExternalEditors) { editor in
+                            Button(editor.name) {
+                                model.requestExternalEdit(with: editor)
+                            }
+                            .backstageHelp("Send the selected Review source or sources to this external editor.")
+                        }
+                        if !model.availableExternalEditors.isEmpty {
+                            Divider()
+                        }
+                        Button("Choose another app…") {
+                            chooseExternalEditor()
+                        }
+                        .backstageHelp("Choose another installed editor for the selected Review source or sources.")
+                        Divider()
+                        Button("Choose return folder…") {
+                            model.chooseExternalEditReturnDirectory()
+                        }
+                        .backstageHelp("Choose the folder Backstage watches for finished external edits.")
+                    }
+                    .disabled(!model.canStartExternalEdit)
+                    .backstageHelp("Send one selected original out for a newer rendition, or several ordered originals out for one panorama or composite. Returned work stays in Review.")
+                    if model.externalEdit.activeJob != nil {
+                        Button("Return finished file…") {
+                            model.chooseExternalEditReturn()
+                        }
+                        .disabled(!model.canReceiveExternalEditReturn)
+                        .backstageHelp("Choose the finished JPG, TIFF, PNG, or HEIC for the active external edit. Backstage binds it to the exact durable job, not its filename.")
+                        Menu("Edit job") {
+                            Button("Choose return folder…") {
+                                model.chooseExternalEditReturnDirectory()
+                            }
+                            .backstageHelp("Choose the folder Backstage watches for this finished edit.")
+                            Button("Show return folder") {
+                                model.revealExternalEditReturnFolder()
+                            }
+                            .backstageHelp("Reveal the active external edit return folder in Finder.")
+                            Button("Cancel edit job") {
+                                model.requestCancelExternalEdit()
+                            }
+                            .backstageHelp("Cancel the active external edit without replacing its current Review rendition.")
+                        }
+                        .disabled(model.isExternalEditOperationInProgress)
+                        .backstageHelp("Manage the active external edit return folder or cancel the job.")
+                    }
                     Spacer()
                     Button("Undo") {
                         Task { await model.undoLastReviewAction() }
@@ -474,7 +565,15 @@ struct ReviewView: View {
                     Button("Clear selection") { model.clearReviewSelection() }
                         .disabled(model.reviewSelection.selectedIDs.isEmpty)
                         .backstageHelp("Deselect every Review item without changing titles, keywords, or workflow states.")
+                    Text("⌘A selects all shown")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                    BackstageFeedbackView(
+                        message: model.externalEdit.status,
+                        isWorking: model.isExternalEditOperationInProgress,
+                        autoDismissAfter: model.externalEdit.activeJob == nil ? .seconds(5) : nil
+                    )
                     BackstageFeedbackView(
                         message: model.reviewStatus,
                         isWorking: model.isRunningReview
@@ -511,15 +610,30 @@ struct ReviewView: View {
                 VisualRepairComparisonView(
                     item: item,
                     original: model.reviewThumbnails[item.id],
-                    proposal: model.reviewVisualProposals[item.id]
+                    proposal: model.renderedVisualRepairProposal(for: item)
                 )
             } else {
-                ContentUnavailableView(
-                    "Comparison unavailable",
-                    systemImage: "photo.on.rectangle.angled",
-                    description: Text("The Review item is no longer in the current window.")
-                )
+                VStack(spacing: 16) {
+                    ContentUnavailableView(
+                        "Comparison unavailable",
+                        systemImage: "photo.on.rectangle.angled",
+                        description: Text("The Review item is no longer in the current window.")
+                    )
+                    Button("Close") { visualComparisonTarget = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .backstageHelp("Close the unavailable comparison and return to Review.")
+                }
+                .padding()
+                .onExitCommand { visualComparisonTarget = nil }
             }
+        }
+        .onChange(of: model.reviewItems.map(\.id)) { _, visibleIDs in
+            if let target = visualComparisonTarget, !visibleIDs.contains(target.id) {
+                visualComparisonTarget = nil
+            }
+        }
+        .onChange(of: model.selectedFixtureID) { _, _ in
+            visualComparisonTarget = nil
         }
         .task {
             guard !isPreviewMode else { return }
@@ -535,6 +649,10 @@ struct ReviewView: View {
                 await model.refreshReviewAIAvailability()
             }
         }
+    }
+
+    private func chooseExternalEditor() {
+        model.chooseExternalEditor(for: model.selectedReviewAssetIDs)
     }
 
     private var reviewHeading: some View {
@@ -573,6 +691,16 @@ struct ReviewView: View {
                 )
             )
             .toggleStyle(.checkbox)
+            Toggle(
+                "RAW backing",
+                isOn: Binding(
+                    get: { model.reviewRawBackingOnly },
+                    set: { model.setReviewRawBackingOnly($0) }
+                )
+            )
+            .toggleStyle(.checkbox)
+            .disabled(model.isRunningReview)
+            .backstageHelp("Show only Review photos whose Apple Photos asset includes a RAW original.")
         }
     }
 }
@@ -586,6 +714,8 @@ private struct ReviewAssetRow: View {
     var hasDraftAIReason: Bool
     var hasProposalDraft: Bool
     var hasProposalConflict: Bool
+    var afterFailed = false
+    var compare: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -607,6 +737,23 @@ private struct ReviewAssetRow: View {
             .overlay(alignment: .topTrailing) {
                 reviewStateBadge
                     .padding(8)
+            }
+            .overlay(alignment: .bottom) {
+                if let compare {
+                    Button("Before / After", action: compare)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .tint(.black.opacity(0.75))
+                        .backstageHelp("Compare this photo's original and visual draft with a sliding divider.")
+                        .padding(6)
+                } else if afterFailed {
+                    Text("After failed")
+                        .font(.caption.weight(.semibold))
+                        .padding(4)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                        .foregroundStyle(.red)
+                        .padding(6)
+                }
             }
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -642,7 +789,7 @@ private struct ReviewAssetRow: View {
                     )
                 }
                 HStack {
-                    Text(item.workflowStage.label)
+                    Text(item.reviewStatusLabel)
                     if item.workflowStage == .aiRequested {
                         Text("• \(item.aiReasons.count) reason\(item.aiReasons.count == 1 ? "" : "s")")
                     }
@@ -765,16 +912,16 @@ private struct VisualRepairComparisonView: View {
     let original: NSImage?
     let proposal: VisualRepairProposal?
     @Environment(\.dismiss) private var dismiss
+    @State private var beforeFraction: CGFloat = 0.5
 
     private var originalComparisonImage: NSImage? {
-        if let original { return original }
-        guard let proposal,
-              VisualRepairComparisonState.isRenderableReference(proposal.originalPreviewReference),
-              let url = URL(string: proposal.originalPreviewReference)
-        else {
-            return nil
+        if let proposal,
+           VisualRepairComparisonState.isRenderableReference(proposal.originalPreviewReference),
+           let url = URL(string: proposal.originalPreviewReference),
+           let captured = NSImage(contentsOf: url) {
+            return captured
         }
-        return NSImage(contentsOf: url)
+        return original
     }
 
     private var proposedImage: NSImage? {
@@ -803,7 +950,7 @@ private struct VisualRepairComparisonView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Visual repair comparison")
+                    Text("Before / After")
                         .font(.title2.bold())
                     Text(item.filename)
                         .font(.caption)
@@ -818,25 +965,10 @@ private struct VisualRepairComparisonView: View {
                     .backstageHelp("Close the read-only visual repair comparison without changing the Review item.")
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                comparisonPanel(
-                    title: "Original · immutable",
-                    image: originalComparisonImage,
-                    symbol: "photo",
-                    detail: state.originalReference,
-                    accessibility: "Original immutable source image"
-                )
-                comparisonPanel(
-                    title: "Proposed · draft only",
-                    image: proposedImage,
-                    symbol: state.proposalAvailable ? "sparkles" : "questionmark.circle",
-                    detail: state.proposalAvailable
-                        ? state.proposedReference
-                        : "No rendered proposal is available",
-                    accessibility: "Proposed visual repair draft, read only"
-                )
-            }
-
+            comparisonImage
+                .frame(height: 420)
+                .background(.black.opacity(0.92))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             if let proposal {
                 Text(proposal.defectCategories.map(\.label).joined(separator: " · "))
                     .font(.caption.weight(.semibold))
@@ -857,44 +989,96 @@ private struct VisualRepairComparisonView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func comparisonPanel(
-        title: String,
-        image: NSImage?,
-        symbol: String,
-        detail: String,
-        accessibility: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline)
-            Group {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: symbol)
-                            .font(.system(size: 36))
-                        Text(detail)
-                            .font(.caption)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var comparisonImage: some View {
+        if let before = originalComparisonImage, let after = proposedImage {
+            GeometryReader { geometry in
+                let split = geometry.size.width * beforeFraction
+                ZStack(alignment: .topLeading) {
+                    fittedImage(after, size: geometry.size)
+                    fittedImage(before, size: geometry.size)
+                        .mask(alignment: .leading) {
+                            Rectangle().frame(width: split)
+                        }
+                    HStack {
+                        imageLabel("Before")
+                        Spacer()
+                        imageLabel(proposal?.status == .accepted ? "After · upscaled" : "After · draft")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 250)
+                    .padding(12)
+                    Rectangle()
+                        .fill(.white)
+                        .frame(width: 2, height: geometry.size.height)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .position(x: split, y: geometry.size.height / 2)
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 38, height: 38)
+                        .background(.white, in: Circle())
+                        .shadow(color: .black.opacity(0.35), radius: 4)
+                        .position(x: split, y: geometry.size.height / 2)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    beforeFraction = min(1, max(0, value.location.x / max(1, geometry.size.width)))
+                })
+                .focusable()
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left: beforeFraction = max(0, beforeFraction - 0.05)
+                    case .right: beforeFraction = min(1, beforeFraction + 0.05)
+                    default: break
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Before / After divider")
+                .accessibilityValue("\(Int(beforeFraction * 100)) percent original")
+                .accessibilityHint("Original on the left, proposed draft on the right. Drag or use left and right arrows to compare.")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: beforeFraction = min(1, beforeFraction + 0.05)
+                    case .decrement: beforeFraction = max(0, beforeFraction - 0.05)
+                    @unknown default: break
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 250, maxHeight: 300)
-            .background(.quaternary.opacity(0.35))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityLabel(accessibility)
-            Text(detail)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+        } else if let before = originalComparisonImage {
+            Image(nsImage: before)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Before: original photo")
+                .overlay(alignment: .topLeading) {
+                    imageLabel("Before").padding(12)
+                }
+                .overlay(alignment: .bottom) {
+                    imageLabel("No after image yet").padding(12)
+                }
+        } else {
+            ContentUnavailableView("Original preview unavailable", systemImage: "photo")
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// Both layers keep their full fitted geometry; only the original's mask moves.
+    private func fittedImage(_ image: NSImage, size: CGSize) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size.width, height: size.height)
+    }
+
+    private func imageLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.7), in: Capsule())
+    }
+
 }
 
 private struct ReviewInspector: View {
@@ -923,8 +1107,7 @@ private struct ReviewInspector: View {
                                         .symbolRenderingMode(.palette)
                                         .foregroundStyle(.white, .secondary)
                                         .padding(8)
-                                } else if !model.reviewAIReasons.isEmpty
-                                    || item.workflowStage == .aiRequested {
+                                } else if model.isPerformingReviewAI && model.reviewAIProgress[item.id] != nil {
                                     Image(systemName: "questionmark.circle.fill")
                                         .font(.system(size: 30, weight: .bold))
                                         .symbolRenderingMode(.palette)
@@ -973,20 +1156,22 @@ private struct ReviewInspector: View {
                     Divider()
                     HStack {
                         Button("Approve") {
-                            Task { await model.applyReviewAction(.approve) }
+                            model.beginReviewApproval()
                         }
+                        .disabled(!model.canApproveReviewSelection)
                         .keyboardShortcut("a", modifiers: [])
-                        .backstageHelp("Approve the selected title and keywords and make the assets eligible for Uploads.")
+                        .backstageHelp("Approve the displayed metadata and AI After for this fixture, or the original after Reject AI. Other fixtures are unchanged. Nothing is uploaded.")
                         Button("Hide") {
                             Task { await model.applyReviewAction(.hide) }
                         }
+                        .disabled(model.isReviewMutationBlocked || model.selectedReviewAssetIDs.isEmpty)
                         .keyboardShortcut("h", modifiers: [])
                         .backstageHelp("Hide the selected assets from this fixture without deleting their files.")
                         Button("Waste Basket") {
                             Task { await model.moveReviewSelectionToWasteBasket() }
                         }
                         .disabled(
-                            model.isRunningReview
+                            model.isReviewMutationBlocked
                                 || model.reviewWasteBasketQueueing
                         )
                         .keyboardShortcut("x", modifiers: [])
@@ -994,15 +1179,28 @@ private struct ReviewInspector: View {
                         Button("Unpick") {
                             Task { await model.unpickReviewSelection() }
                         }
+                        .disabled(model.isReviewMutationBlocked || model.selectedReviewAssetIDs.isEmpty)
                         .keyboardShortcut("u", modifiers: [])
                         .backstageHelp("Clear the fixture pick and return the selected assets to Culling as Undecided.")
-                        Button("Needs AI") {
-                            Task { await model.markReviewSelectionNeedsAI() }
+                        Button(model.isPerformingReviewAI ? "Performing AI…" : model.hasPendingReviewAI ? "Reject AI" : "Perform AI") {
+                            if model.hasPendingReviewAI { model.rejectReviewAI() }
+                            else { model.performReviewAI() }
                         }
-                        .disabled(!model.canMarkReviewSelectionNeedsAI)
-                        .backstageHelp("Submit the selected AI-review reasons and optional note for the selected assets.")
+                        .disabled(model.hasPendingReviewAI ? model.isReviewMutationBlocked : !model.canPerformReviewAI)
+                        .backstageHelp(model.hasPendingReviewAI
+                            ? "Discard the pending AI metadata and After draft. Approve will then use the original. Nothing is approved or uploaded."
+                            : "Immediately review all title and keyword details. RE photos also receive all five visual repairs. Results require approval.")
                     }
                     .buttonStyle(.borderedProminent)
+                    if let reason = model.reviewApprovalBlockReason {
+                        Text(reason).font(.callout).foregroundStyle(.orange)
+                            .accessibilityIdentifier("review-approval-block-reason")
+                    }
+                    if !model.retryableSelectedAfterItems.isEmpty {
+                        Button("Retry After") { model.retrySelectedReviewAfter() }
+                            .disabled(!model.canPerformReviewAI)
+                            .backstageHelp("Retry only failed After images in the selection. Keep the proposed title and keywords. Nothing is approved or uploaded.")
+                    }
                     HStack(spacing: 8) {
                         BackstageFeedbackView(
                             message: model.reviewStatus,
@@ -1014,27 +1212,10 @@ private struct ReviewInspector: View {
                         )
                     }
                     Divider()
-                    Text("Mark for AI review")
+                    Text("AI instructions")
                         .font(.headline)
-                    FlowLayout(spacing: 6) {
-                        ForEach(model.reviewAIReasonChoices, id: \.self) { reason in
-                            Button {
-                                model.toggleReviewAIReason(reason)
-                            } label: {
-                                Label(
-                                    reason,
-                                    systemImage: model.reviewAIReasons.contains(reason)
-                                        ? "checkmark.circle.fill"
-                                        : "circle"
-                                )
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(model.reviewAIReasons.contains(reason) ? .orange : nil)
-                            .backstageHelp("Toggle the \(reason) reason for the next Needs AI request.")
-                        }
-                    }
                     TextField(
-                        "Optional AI note",
+                        "Optional detailed instructions for AI",
                         text: Binding(
                             get: { model.reviewAINote },
                             set: { model.updateReviewAINote($0) }
@@ -1043,33 +1224,15 @@ private struct ReviewInspector: View {
                     )
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(2...5)
-                    Text("Prepare the reasons and optional note, then press Needs AI for the selection.")
+                    Text(model.isREReviewScope ? "Perform AI reviews metadata and repairs exposure, contrast, color, perspective and distracting items." : "Perform AI reviews all title, keyword and shoot-context details.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if model.isREReviewScope {
                         Divider()
-                        Text("Visual repair drafts")
+                        Text("After image")
                             .font(.headline)
-                        FlowLayout(spacing: 6) {
-                            ForEach(VisualRepairDefectCategory.allCases) { category in
-                                Button {
-                                    model.toggleVisualRepairCategory(category)
-                                } label: {
-                                    Label(
-                                        category.label,
-                                        systemImage: model.visualRepairDefectCategories.contains(category)
-                                            ? "checkmark.circle.fill"
-                                            : "circle"
-                                    )
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(model.visualRepairDefectCategories.contains(category) ? .orange : nil)
-                                .backstageHelp("Select the \(category.label) defect category for a future visual repair draft.")
-                            }
-                        }
-                        if let proposal = model.reviewVisualProposals[item.id] {
-                            let hasRenderedProposal = proposal.derivedAvailable
-                                && VisualRepairComparisonState.isRenderableReference(proposal.derivedReference)
+                        if let proposal = model.reviewVisualProposals[item.id], proposal.status.isComparable {
+                            let hasRenderedProposal = model.renderedVisualRepairProposal(for: item) != nil
                             Label(
                                 hasRenderedProposal
                                     ? "Draft available for read-only comparison · attempt \(proposal.attempt)"
@@ -1078,45 +1241,29 @@ private struct ReviewInspector: View {
                             )
                             .font(.caption)
                             .foregroundStyle(.orange)
-                            if proposal.status == .draft {
-                                HStack(spacing: 8) {
-                                    Button("Accept draft") {
-                                        Task { await model.decideVisualRepair(.accept, for: item.id) }
-                                    }
-                                    .disabled(!hasRenderedProposal)
-                                    .backstageHelp("Record acceptance of this visual draft only; it will not replace the source or change title, keywords, delivery, or publication.")
-                                    Button("Reject draft") {
-                                        Task { await model.decideVisualRepair(.reject, for: item.id) }
-                                    }
-                                    .backstageHelp("Reject and hide this derived visual reference while retaining its audit provenance.")
-                                    Button("Regenerate unavailable") {}
-                                        .disabled(true)
-                                        .backstageHelp("Regeneration stays unavailable until a privacy-reviewed visual generator is configured.")
-                                }
-                                .buttonStyle(.bordered)
+                            if !proposal.generationError.isEmpty {
+                                Text("Last attempt: \(proposal.generationError)").font(.caption).foregroundStyle(.red)
                             }
+                            if proposal.status == .draft && !proposal.isGenerating && hasRenderedProposal {
+                                Text("Approve uses this After image, upscaled to the original dimensions. Reject AI keeps the original.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+
                         } else {
                             Text("No visual draft is available for this source version.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Button("Request visual draft unavailable") {}
-                            .disabled(true)
-                            .backstageHelp("Production visual generation is not configured. Synthetic generation is test-only and never processes real private source media.")
-                        Text(model.visualRepairStatus)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
-                    Divider()
-                    Button(model.isREReviewScope ? "Compare original / proposal" : "Quick Look") {
-                        openQuickLook()
+                    if let progress = model.reviewAIProgress[item.id] {
+                        Text(progress).font(.caption).foregroundStyle(.secondary)
                     }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .backstageHelp(
-                        model.isREReviewScope
-                            ? "Open a read-only original versus visual proposal comparison without applying a Review action."
-                            : "Open the focused Review item in Quick Look without applying a Review action."
-                    )
+                    if !model.isREReviewScope {
+                        Divider()
+                        Button("Quick Look", action: openQuickLook)
+                            .keyboardShortcut(.space, modifiers: [])
+                            .backstageHelp("Open the focused Review item in Quick Look without applying a Review action.")
+                    }
                 } else {
                     ContentUnavailableView(
                         "No photo selected",

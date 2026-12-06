@@ -1,0 +1,34 @@
+{
+  "id": "youtube-san-diego-pacific-light-2026-09-15",
+  "source": "YouTube",
+  "public": true,
+  "title": "San Diego: Bay to La Jolla in Pacific Light",
+  "eyebrow": "United States · Photographs",
+  "description": "Twelve photographs follow Pacific light across San Diego: the bayfront skyline, Mission Beach, marina sailboats, the Star of India, La Jolla at sunset and bay night lights. Explore the still photographs behind the film. Music: \"Americana Instrumental 07\" by alanajordan via Pixabay.",
+  "heroPhotoId": "4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411",
+  "primaryPhotoIds": [
+    "4759cf5e-de25-4f67-8317-acec70a248c4-001-axvhl8r0fxlwarh7ehme2vsbg9jd-78c6458411",
+    "9ead39ba-77bc-4c27-afdf-5a8f11ce8cda-001-acs4sd6w9eybdeob9-bmyhmfhaa1-d665995f6a",
+    "ygzdiu1rugsozcretky6f-aae0d283ab",
+    "810c8f12-6c09-4f0e-87b7-bf4d6dd0f16b-001-aafnyx8lto0nm-0gjd2-5weblq9-06ba88ec8e",
+    "ww-e935b44212",
+    "20160830-1256-06307-0fb98d0dc9",
+    "20161106-1606-28008-8c99b39494",
+    "20180306-1740-16564-fa700c743c",
+    "5b5e2d32-8292-400c-a226-9f2f851d57fc-001-atirsyw75eid3yzqoknvif9v5up7-3a25cb7d3e",
+    "20180421-1301-11781-9af05e8a71",
+    "20180421-1537-12260-3168497f02",
+    "001-08437559bb"
+  ],
+  "relatedPhotoIds": [],
+  "video": {
+    "provider": "youtube",
+    "videoId": "ORbczpzuOgI",
+    "shortId": "byCLz57_WOI",
+    "title": "San Diego: Bay to La Jolla in Pacific Light | Photos By Elie",
+    "durationSeconds": 40,
+    "visibility": "public",
+    "portraitMp4": "./assets/campaign-media/san-diego-2026-09-15-b42ee9f0.mp4",
+    "musicCredit": "Music: \"Americana Instrumental 07\" by alanajordan via Pixabay"
+  }
+}

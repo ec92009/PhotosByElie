@@ -1,4 +1,8 @@
-"""Executable source contract for the native Backstage culling workspace."""
+"""Native UI/adapter wiring checks; Swift tests exercise workflow behavior.
+
+Keep these checks at composition boundaries. Mutable state, scheduling, and
+proposal decisions belong in the executable BackstageUI Swift test suites.
+"""
 
 from pathlib import Path
 import plistlib
@@ -32,6 +36,86 @@ def backstage_ui_source() -> str:
 
 
 class NativeCullingParityTest(unittest.TestCase):
+    def test_native_upload_failure_recovery_reuses_one_run_with_immediate_feedback(self):
+        source_dir = NATIVE / "Sources" / "BackstageApp"
+        model = (source_dir / "BackstageViewModel.swift").read_text(encoding="utf-8")
+        upload = (source_dir / "UploadView.swift").read_text(encoding="utf-8")
+        delivery = (
+            NATIVE / "Sources" / "OwnerCore" / "FixtureDeliveryService.swift"
+        ).read_text(encoding="utf-8")
+        connector = (ROOT / "scripts" / "local_server.py").read_text(encoding="utf-8")
+        runner = (ROOT / "scripts" / "native_asset_publication.py").read_text(
+            encoding="utf-8"
+        )
+
+        retry = model.split("func resumeFailedNativePublicationRun", 1)[1].split(
+            "private func preserveNativeUploadTray", 1
+        )[0]
+        self.assertIn("guard canStartCloudWorkflow", retry)
+        self.assertIn("isRunningDelivery = true", retry)
+        self.assertIn("nativeUploadStatus = catalogRecovery", retry)
+        self.assertIn(
+            '? "Retrying the same failed catalog-only run from existing R2 receipts…"',
+            retry,
+        )
+        self.assertIn(': "Resuming the unfinished publication steps of this same run…"', retry)
+        self.assertIn('current.canResume', retry)
+        self.assertIn("deliveryService.resumeNativeUpload(runID: current.runID)", retry)
+        self.assertNotIn("startNativeUpload", retry)
+        self.assertIn('Button(model.isRunningNativePublication ? "Retrying…" : "Retry same run")', upload)
+        self.assertIn(".disabled(!model.canStartCloudWorkflow || run.remaining == 0)", upload)
+        self.assertIn('mode: "asset-upload-run-resume"', delivery)
+        self.assertIn('mode: "asset-upload-run-recover"', delivery)
+        self.assertIn('elif mode == "asset-upload-run-resume":', connector)
+        self.assertIn('elif mode == "asset-upload-run-recover":', connector)
+        self.assertIn("claim_upload_run_start", runner)
+        self.assertIn("record_upload_run_failure", runner)
+        self.assertIn("reconcile_upload_run_receipts", runner)
+
+    def test_gallery_select_all_transfers_focus_without_stealing_quick_look(self):
+        gallery = (ROOT / "native/PhotosByElieBackstage/Sources/BackstageApp/CullingView.swift").read_text()
+        self.assertIn("@FocusState private var isGridFocused: Bool", gallery)
+        self.assertIn(".focused($isGridFocused)", gallery)
+        self.assertIn(".onChange(of: model.cullingKeyboardFocusRequest)", gallery)
+        self.assertIn("guard !quickLook.isVisible else { return }", gallery)
+        self.assertIn("isGridFocused = true", gallery)
+
+    def test_command_a_select_all_routes_to_focused_control_or_loaded_workspace(self):
+        app = (
+            NATIVE / "Sources" / "BackstageApp" / "PhotosByElieBackstageApp.swift"
+        ).read_text(encoding="utf-8")
+        model = (
+            NATIVE / "Sources" / "BackstageApp" / "BackstageViewModel.swift"
+        ).read_text(encoding="utf-8")
+        selection = (
+            NATIVE / "Sources" / "OwnerCore" / "OwnerSelectionModel.swift"
+        ).read_text(encoding="utf-8")
+
+        for marker in (
+            "BackstageSelectAllCommands(model: model)",
+            "CommandGroup(replacing: .textEditing)",
+            'Button("Select All")',
+            "#selector(NSResponder.selectAll(_:))",
+            'keyboardShortcut("a", modifiers: .command)',
+            "model.selectAllCurrentContent()",
+        ):
+            self.assertIn(marker, app)
+        for marker in (
+            "enum ContentSelectionScope",
+            "case fixtureAssets",
+            "case culling",
+            "case review",
+            "case wasteBasket",
+            "case uploads",
+            "func selectAllCurrentContent() -> Bool",
+            "selectedFixtureAssetIDs = Set(fixtureAssets.map(\\.id))",
+            "selectedLifecycleIDs = Set(lifecycleItems.map(\\.id))",
+            "nativeUploadPlan?.items.map(\\.id)",
+        ):
+            self.assertIn(marker, model)
+        self.assertIn("let preservedFocus = focusedID.flatMap", selection)
+        self.assertNotIn("focusedID = orderedIDs.last", selection)
+
     def test_backstage_section_cards_avoid_labeled_groupbox_ax_shape(self):
         app = (
             NATIVE / "Sources" / "BackstageApp" / "PhotosByElieBackstageApp.swift"
@@ -73,7 +157,9 @@ class NativeCullingParityTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn('case culling = "Culling"', model)
-        self.assertIn('self == .culling ? "Gallery" : rawValue', model)
+        self.assertIn('case .culling: "Gallery"', model)
+        self.assertIn('case .delivery: "Client Delivery"', model)
+        self.assertIn('case .publication: "Storage Maintenance"', model)
         self.assertIn("Label(section.title, systemImage: icon(for: section))", app)
         self.assertIn('Text("Gallery")', surface)
         self.assertIn('Menu("View: \\(model.gallerySavedViewLabel)")', controls)
@@ -89,11 +175,46 @@ class NativeCullingParityTest(unittest.TestCase):
             'case live = "Live"',
             'case hidden = "Hidden"',
             'case unavailable = "Unavailable"',
-            "case .allAssets:",
-            "case .culling:",
-            "([.undecided], [], [], [.available])",
         ):
             self.assertIn(marker, model)
+
+        # All saved-view filter combinations execute in the Swift integration suite.
+        self.assertIn("galleryWorkflow.savedViewPreset(savedView)", model)
+
+    def test_edit_returns_is_a_dedicated_guarded_decision_queue(self):
+        model = (
+            NATIVE / "Sources" / "BackstageApp" / "BackstageViewModel.swift"
+        ).read_text(encoding="utf-8")
+        edit_returns_model = (
+            NATIVE / "Sources" / "BackstageApp" / "BackstageViewModel+EditReturns.swift"
+        ).read_text(encoding="utf-8")
+        app = (
+            NATIVE / "Sources" / "BackstageApp" / "PhotosByElieBackstageApp.swift"
+        ).read_text(encoding="utf-8")
+        surface = (
+            NATIVE / "Sources" / "BackstageApp" / "EditReturnsView.swift"
+        ).read_text(encoding="utf-8")
+
+        self.assertLess(model.index('case culling = "Culling"'), model.index('case editReturns = "Edit Returns"'))
+        self.assertLess(model.index('case editReturns = "Edit Returns"'), model.index('case review = "Review"'))
+        self.assertIn("case .editReturns:", app)
+        self.assertIn("EditReturnsView(model: model)", app)
+        self.assertIn("selection = .editReturns", edit_returns_model)
+        self.assertIn("externalEditJobStore.pendingReturns(", edit_returns_model)
+        self.assertIn("fixtureID: selectedFixtureID", edit_returns_model)
+        self.assertIn("resolveReturn(", edit_returns_model)
+        for marker in (
+            'Text("Edit Returns")',
+            '"No edits waiting"',
+            'decisionButton(.keepOriginal',
+            'decisionButton(.replaceOriginal',
+            'decisionButton(.keepBoth',
+            'candidate.originalFileURLs',
+            'candidate.returnedFileURL',
+            'presentQuickLook(',
+            'accessibilityIdentifier("backstage.edit-returns.',
+        ):
+            self.assertIn(marker, surface)
 
     def test_culling_thumbnails_resolve_identifier_fallbacks_and_report_failures(self):
         model = (
@@ -111,14 +232,12 @@ class NativeCullingParityTest(unittest.TestCase):
             "CullingThumbnailFailure(error: error)",
             "cullingThumbnailFailures[assetID] = lastFailure",
             "func retryThumbnail(for assetID: String,",
-            "cullingThumbnailUpgradeTasks: [String: Task<Void, Never>]",
-            "cullingVisibleAssetIDs = Set<String>()",
             "func cullingAssetDidAppear(_ asset: FixtureAsset)",
             "func cullingAssetDidDisappear(_ assetID: String)",
             "func cullingScrollPhaseChanged(isScrolling: Bool)",
-            "cullingThumbnailUpgradeDelay: Duration = .seconds(1)",
+            "private let cullingThumbnailUpgradeDelay: Duration",
             '"PBE_CULLING_PREVIEW_FAIL_ONCE"',
-            "Task.sleep(for: self.cullingThumbnailUpgradeDelay)",
+            "Task.sleep(for: delay)",
             "maxPixelSize: Self.cullingThumbnailUpgradePixelSize",
         ):
             self.assertIn(marker, model)
@@ -144,6 +263,9 @@ class NativeCullingParityTest(unittest.TestCase):
         ):
             self.assertIn(marker, source)
 
+        # Retry, timeout, upgrade coalescing and scroll cancellation execute in Swift.
+        self.assertIn("galleryWorkflow.thumbnailUpgradeTasks", model)
+        self.assertIn("galleryWorkflow.visibleAssetIDs", model)
     def test_culling_preview_fixture_exposes_stable_failed_thumbnail_retry_state(self):
         preview = (
             NATIVE / "Sources" / "BackstageApp" / "CullingPreview.swift"
@@ -163,6 +285,7 @@ class NativeCullingParityTest(unittest.TestCase):
         store = (
             NATIVE / "Sources" / "OwnerCore" / "OwnerCullingSQLiteStore.swift"
         ).read_text(encoding="utf-8")
+        query = (NATIVE / "Sources" / "OwnerCore" / "CullingWindowQuery.swift").read_text(encoding="utf-8")
         for marker in (
             "needsUnavailableIdentityFallback",
             "exact_identity_cloud_fallbacks",
@@ -171,9 +294,9 @@ class NativeCullingParityTest(unittest.TestCase):
             "exact_identity_cloud_fallback",
             "!sourceAvailable && !exactIdentityCloudFallback.isEmpty",
         ):
-            self.assertIn(marker, store)
-        fallback_cte = store.split("let exactIdentityCTE", 1)[1].split(
-            "let exactIdentitySelection", 1
+            self.assertIn(marker, store + query)
+        fallback_cte = query.split("private var exactIdentityCTE", 1)[1].split(
+            "private func projectionSQL", 1
         )[0]
         self.assertNotIn("filename", fallback_cte)
 
@@ -298,8 +421,13 @@ class NativeCullingParityTest(unittest.TestCase):
         adapter = (
             NATIVE / "Sources" / "BackstageApp" / "BackstageAppKitAdapters.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn('WindowFrameAutosaver(name: "PhotosByElieBackstage.MainWindow")', app)
+        self.assertRegex(
+            app,
+            r'WindowFrameAutosaver\(\s*name:\s*(?:"PhotosByElieBackstage\.MainWindow"|BackstageWindowFrameStore\.mainWindowAutosaveName)\s*\)',
+        )
+        self.assertIn('"PhotosByElieBackstage.MainWindow"', app + persistence)
         self.assertIn('SplitViewAutosaver(name: "PhotosByElieBackstage.NavigationSplit")', app)
+        self.assertIn(".navigationSplitViewStyle(.balanced)", app)
         self.assertIn('SplitViewAutosaver(name: "PhotosByElieBackstage.FixturesSplit")', app)
         self.assertIn('SplitViewAutosaver(name: "PhotosByElieBackstage.AccessSplit")', app)
         self.assertIn('SplitViewAutosaver(name: "PhotosByElieBackstage.CullingSplit")', app)
@@ -363,8 +491,15 @@ class NativeCullingParityTest(unittest.TestCase):
         ui = backstage_ui_source()
         self.assertIn("fixtureCullingWindow = nil", model)
         self.assertIn('cullingStatus = "Applying culling filters…"', model)
+        self.assertIn("let selectionBeforeFilter = cullingSelection", model)
+        self.assertIn("restoring: selectionBeforeFilter", model)
+        self.assertIn("replaceCullingItems(preserving: selectionBeforeLoad)", model)
         self.assertIn("if !model.isBlockingFixtureCullingLoad", ui)
+        self.assertIn("CullingFilterProgressView()", ui)
         self.assertIn('Text("Applying filters…")', ui)
+        self.assertIn("@Environment(\\.accessibilityReduceMotion)", ui)
+        self.assertIn(".repeatForever(autoreverses: false)", ui)
+        self.assertIn('.accessibilityValue("In progress")', ui)
         self.assertIn(".fixedSize(horizontal: true, vertical: false)", ui)
         self.assertIn(".frame(maxWidth: .infinity, maxHeight: .infinity)", ui)
 
@@ -399,12 +534,10 @@ class NativeCullingParityTest(unittest.TestCase):
             / "BackstageViewModel.swift"
         ).read_text(encoding="utf-8")
         ui = backstage_ui_source()
-        self.assertIn("private var cullingThumbnailTasks:", model)
-        self.assertIn("private var cullingThumbnailTaskTokens:", model)
         self.assertIn("func requestThumbnail(\n        for assetID:", model)
         self.assertIn("for attempt in 0..<3", model)
-        self.assertIn("cullingThumbnailTasks[assetID]?.cancel()", model)
-        self.assertIn("cullingThumbnailTaskTokens.removeValue(forKey: assetID)", model)
+        self.assertIn("galleryWorkflow.thumbnailTasks[assetID]?.cancel()", model)
+        self.assertIn("galleryWorkflow.thumbnailTaskTokens.removeValue(forKey: assetID)", model)
         self.assertIn("model.cullingAssetDidAppear(asset)", ui)
         self.assertIn("model.requestReviewThumbnail(for: item)", ui)
 
@@ -553,7 +686,7 @@ class NativeCullingParityTest(unittest.TestCase):
         index_source = photo_library.split("public func libraryIndex(", 1)[1].split(
             "public func preview(", 1
         )[0]
-        row_source = photo_library.split("private func libraryIndexRow(", 1)[1].split(
+        row_source = photo_library.split("func libraryIndexRow(", 1)[1].split(
             "private func resourceRows(", 1
         )[0]
         self.assertIn("let recoverySnapshot = RawRecoveryBatchRegistry.snapshot()", fetch_source)
@@ -706,7 +839,8 @@ class NativeCullingParityTest(unittest.TestCase):
         review_loader = model.split(
             "func loadFixtureReviewWindow", 1
         )[1].split("func clickReviewItem", 1)[0]
-        self.assertIn("reviewWindowRequestSerial", review_loader)
+        self.assertIn("reviewWorkflow.beginWindowRequest()", review_loader)
+        self.assertIn("reviewWorkflow.ownsWindowRequest(requestSerial)", review_loader)
         self.assertIn("isTransientCancellation(error)", review_loader)
         self.assertNotIn("fixtureReviewWindow = nil", review_loader)
         self.assertIn(
@@ -752,15 +886,16 @@ class NativeCullingParityTest(unittest.TestCase):
             "selection: $model.selectedDeliveryIDs",
             "model.nativeUploadThumbnails[item.id]",
             ".frame(width: 50, height: 50)",
-            "Use Command-click or Shift-click",
+            "Space previews • Arrows navigate • ⌘A selects all shown",
             'Button("Return to Review…")',
             "confirmingReturnToReview",
             "shown of",
             "not shown",
             "plan.order.label",
-            'Button("Publish these \\(plan.items.count.formatted())…")',
+            '"Upload these \\(plan.items.count.formatted())…"',
             "confirmingVisiblePublication",
             'Button("Upload selection…")',
+            'Button(model.isDeployingPublicCatalog ? "Deploying & verifying…" : "Deploy & verify website…")',
             'onKeyPress("r")',
             'onKeyPress("h")',
             "onKeyPress(.space)",
@@ -793,15 +928,24 @@ class NativeCullingParityTest(unittest.TestCase):
         self.assertIn("func preserveNativeUploadTray(", model)
         self.assertIn("items: retainedItems", model)
         self.assertIn("attemptedIDs.subtracting(failedIDs)", model)
-        self.assertIn("Failed items remain in this tray for retry.", model)
-        self.assertIn("stride(from: 0, to: ids.count, by: 50)", model)
+        self.assertIn(
+            "Failed items remain independently retryable; they did not stop the rest of the queue.",
+            model,
+        )
+        self.assertIn("stride(from: 0, to: windowIDs.count, by: 50)", model)
         self.assertIn("limit: batch.count", model)
         self.assertIn("isRunningNativePublication = true", model)
-        self.assertIn("nativePublicationBatchNumber = batchIndex + 1", model)
-        self.assertIn("nativePublicationBatchCount = batches.count", model)
+        self.assertIn("func deployPublicCatalog()", model)
+        self.assertNotIn("Upload equals publication", upload)
+        self.assertNotIn("immediate publication", upload)
+        self.assertIn("nativePublicationBatchNumber = batchOrdinal", model)
+        self.assertIn(
+            "nativePublicationBatchCount = NativeUploadQueueContinuation.batchCount(",
+            model,
+        )
         self.assertIn("if model.isRunningNativePublication,", upload)
         self.assertIn(
-            '"Batch \\(model.nativePublicationBatchNumber) of \\(model.nativePublicationBatchCount)"',
+            '" • batch \\(model.nativePublicationBatchNumber) of \\(model.nativePublicationBatchCount)"',
             upload,
         )
         self.assertNotIn(
@@ -867,8 +1011,8 @@ class NativeCullingParityTest(unittest.TestCase):
             "private func hydrateReviewProposalDrafts(",
             1,
         )[1].split("private func clearReviewDraft()", 1)[0]
-        self.assertIn("item.proposedTitle", hydration)
-        self.assertIn("item.proposedKeywords", hydration)
+        self.assertIn("BackstageReviewWorkflowState.hydrateProposalDrafts(", hydration)
+        # Proposal values and manual-edit conflicts execute in workflow-state tests.
         self.assertNotIn("markAIProposalsLoaded", hydration)
         review = app.split("struct ReviewView", 1)[1].split(
             "private struct ReviewAssetRow", 1
@@ -1239,7 +1383,6 @@ class NativeCullingParityTest(unittest.TestCase):
         )[0]
 
         self.assertNotIn('Button("Apply")', culling)
-        self.assertNotIn("Menu {", culling)
         self.assertGreaterEqual(culling.count(".toggleStyle(.checkbox)"), 1)
         self.assertNotIn("Text(\"Media\")", culling)
         self.assertNotIn("Text(\"Status\")", culling)
@@ -1262,13 +1405,13 @@ class NativeCullingParityTest(unittest.TestCase):
         self.assertIn("asset.placementState == .hidden", card)
         self.assertIn('Image(systemName: "flag.fill")', card)
         self.assertIn("asset.placementState == .picked", card)
-        self.assertIn("cullingFilterTask?.cancel()", model)
-        self.assertIn("cullingWindowRequestSerial", model)
+        self.assertIn("galleryWorkflow.filterTask?.cancel()", model)
+        self.assertIn("galleryWorkflow.beginWindowRequest()", model)
         self.assertIn("let previousStates = ids.map", model)
         self.assertIn("decision.pickState = state.rawValue", model)
         self.assertIn("cullingStates.removeValue(forKey: id)", model)
         self.assertIn(
-            "guard requestSerial == cullingWindowRequestSerial, !Task.isCancelled else { return }",
+            "guard galleryWorkflow.ownsWindowRequest(requestSerial), !Task.isCancelled else { return }",
             model,
         )
 
@@ -1409,7 +1552,7 @@ class NativeCullingParityTest(unittest.TestCase):
             "normalizeCullingMediaFilters(for: cullingMediaFilterControls)",
             model,
         )
-        reset = model.split("private func resetFixtureScopedViewState()", 1)[1].split(
+        reset = model.split("private func resetFixtureScopedViewState(previousFixtureID: String)", 1)[1].split(
             "func refreshVisibleFixtureSurface", 1
         )[0]
         apply_filters = model.split("func applyCullingFilters", 1)[1].split(
@@ -1426,7 +1569,7 @@ class NativeCullingParityTest(unittest.TestCase):
             / "BackstageApp"
             / "BackstageViewModel.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn("private func invalidateCullingWindowLoads()", model)
+        self.assertIn("private func invalidateCullingWindowLoads(preservingThumbnails: Bool = false)", model)
         filter_slice = model.split("func applyCullingFilters", 1)[1].split(
             "func scheduleCullingSearchRefresh", 1
         )[0]
@@ -1436,8 +1579,24 @@ class NativeCullingParityTest(unittest.TestCase):
         placement_slice = model.split("private func applyFixturePlacement", 1)[1].split(
             "private func undoDecisions", 1
         )[0]
-        for slice_ in (filter_slice, decision_slice, placement_slice):
-            self.assertIn("invalidateCullingWindowLoads()", slice_)
+        self.assertIn("invalidateCullingWindowLoads()", filter_slice)
+        for slice_ in (decision_slice, placement_slice):
+            self.assertIn("invalidateCullingWindowLoads(preservingThumbnails: true)", slice_)
+
+        self.assertIn("return cullingAssets.filter { asset in", model)
+        self.assertIn("cullingViews.contains(.hidden)", model)
+
+    def test_visible_thumbnail_upgrades_preempt_idle_backfill(self):
+        model = (
+            NATIVE
+            / "Sources"
+            / "BackstageApp"
+            / "BackstageViewModel.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("let isNewlyVisible", model)
+        self.assertIn("cancelCullingThumbnailBackfill()", model)
+        self.assertIn("scheduleVisibleThumbnailUpgrades(after: .zero)", model)
+        self.assertIn("!visibleThumbnailWorkIsPending", model)
 
     def test_backstage_release_requires_a_stable_signing_identity(self):
         build_script = (
@@ -1484,8 +1643,12 @@ class NativeCullingParityTest(unittest.TestCase):
             self.assertIsNotNone(match, name)
             return match.group(1)
 
-        self.assertEqual(value("PBE_BACKSTAGE_VERSION"), "241.15")
-        self.assertEqual(value("PBE_BACKSTAGE_BUILD"), "269")
+        version = value("PBE_BACKSTAGE_VERSION")
+        build = value("PBE_BACKSTAGE_BUILD")
+        self.assertRegex(version, r"^[0-9]+(?:\.[0-9]+)*$")
+        self.assertRegex(build, r"^[0-9]+$")
+        self.assertGreaterEqual(tuple(map(int, version.split("."))), (243, 7))
+        self.assertGreaterEqual(int(build), 281)
         self.assertEqual(
             value("PBE_BACKSTAGE_UPDATE_MANIFEST_URL"),
             "https://download.photos-by-elie.com/backstage/releases/latest.json",
@@ -1545,12 +1708,13 @@ class NativeCullingParityTest(unittest.TestCase):
             build_script,
         )
 
-    def test_backstage_updates_check_on_open_and_install_without_confirmation(self):
+    def test_backstage_updates_check_on_open_and_install_and_run_in_one_action(self):
         app_source = (
             NATIVE / "Sources" / "BackstageApp" / "PhotosByElieBackstageApp.swift"
         ).read_text(encoding="utf-8")
 
         self.assertNotIn('Button("Check for updates")', app_source)
+        self.assertNotIn('Button("Download and verify")', app_source)
         self.assertNotIn("isConfirmingInstallation", app_source)
         self.assertNotIn(
             'confirmationDialog(\n            "Install this verified Backstage update?"',
@@ -1560,10 +1724,23 @@ class NativeCullingParityTest(unittest.TestCase):
             "guard model.shouldAutomaticallyCheckForUpdates else { return }",
             app_source,
         )
+        view_model = (
+            NATIVE / "Sources" / "BackstageApp" / "BackstageViewModel.swift"
+        ).read_text(encoding="utf-8")
+        # The extracted state machine is exercised by BackstageUpdateWorkflowStateTests.
+        self.assertIn("if let manifest = updateWorkflow.resolveCheck(", view_model)
+        self.assertIn("await downloadVerifiedUpdate(manifest: manifest)", view_model)
         self.assertIn(
-            'Button("Install verified update") {\n'
-            "                Task { await model.installVerifiedUpdate() }",
+            'Button("Install and run new version") {\n'
+            "                Task { await model.installAndRunVerifiedUpdate() }",
             app_source,
+        )
+        self.assertNotIn('Button("Reveal verified update in Finder")', app_source)
+        self.assertNotIn('Button(isLaunchingInstalledUpdate', app_source)
+        self.assertNotIn("Quit and open installed Backstage", app_source)
+        self.assertIn(
+            "try await installedUpdateLauncher.launchAndTerminateCurrentApplication",
+            view_model,
         )
 
     def test_bridge_installer_fails_closed_without_touching_a_legacy_bundle(self):
@@ -1660,15 +1837,20 @@ class NativeCullingParityTest(unittest.TestCase):
         self.assertIn("await model.refreshPhotosAndRecentIndex()", culling)
         self.assertIn("await model.discoverRecentPhotosAtStartupIfNeeded()", culling)
         self.assertIn("struct BackstageFeedbackView: View", feedback)
-        self.assertIn('.accessibilityLabel(isWorking ? "Working. ', feedback)
+        self.assertIn('.accessibilityLabel(isWorking ? "Started. Current step: ', feedback)
         self.assertIn("BackstageFeedbackView(", culling)
         self.assertIn(
             "isWorking: model.isLoadingPhotos || model.isReconcilingPhotosIndex",
             culling,
         )
         self.assertIn('photoStatus = "Refreshing Photos previews…"', model_source)
-        self.assertIn("guard !isLoadingPhotos else { return }", model_source)
-        self.assertIn('Text("Discovering recent Photos…")', culling)
+        self.assertIn(
+            "guard !isPhotosMaintenanceActive, !isLoadingPhotos,\n"
+            "              !isAuthorizingPhotos,\n"
+            "              allowDuringReconciliation || !isReconcilingPhotosIndex else { return }",
+            model_source,
+        )
+        self.assertIn('Text("Syncing Apple Photos…")', culling)
         self.assertIn('Text("Refresh & discover")', culling)
         self.assertIn('Text("Full library audit")', culling)
         self.assertIn("await model.reconcilePhotosLibraryIndex()", culling)
@@ -1700,9 +1882,9 @@ class NativeCullingParityTest(unittest.TestCase):
         upload = (source_dir / "UploadHeaderView.swift").read_text(encoding="utf-8")
 
         self.assertIn("BackstageFeedbackView(", review)
-        self.assertIn("message: model.aiProposalStatus", review)
+        self.assertIn("message: model.reviewAIExecutionStatus", review)
         self.assertIn(
-            "isWorking: model.isRunningAIPass || model.fixtureAIStatus?.active == true",
+            "isWorking: model.isPerformingReviewAI",
             review,
         )
         self.assertNotIn("Text(model.aiProposalStatus)", review)
@@ -1770,9 +1952,6 @@ class NativeCullingParityTest(unittest.TestCase):
             "@Published private(set) var cullingWasteBasketDeferredUndoActionIDs: Set<String> = []",
             "@Published private(set) var reviewWasteBasketQueueing",
             "@Published private(set) var reviewWasteBasketPendingActionID",
-            "lifecycleMonitorTask: Task<Void, Never>?",
-            "cullingWasteBasketPendingActions: [String: OwnerAction] = [:]",
-            "reviewWasteBasketPendingActions: [String: OwnerAction] = [:]",
             "reviewWasteBasketPendingActionIDs: Set<String> = []",
             "reviewUndoIsBlockedByPendingWasteBasketAction",
             "var selectedRecoverableLifecycleIDs: [String]",
@@ -1822,6 +2001,9 @@ class NativeCullingParityTest(unittest.TestCase):
             self.assertIn(marker, preview)
         self.assertIn("guard !isPreviewMode else { return }", app)
 
+        self.assertIn("lifecycleUploadWorkflow.monitorTask", model)
+        self.assertIn("galleryWorkflow.wasteBasketPendingActions", model)
+        self.assertIn("reviewWorkflow.latestWasteBasketAction", model)
     def test_shared_feedback_surface_is_adopted_by_main_app_status_surfaces(self):
         app = (
             NATIVE / "Sources" / "BackstageApp" / "PhotosByElieBackstageApp.swift"
@@ -1957,7 +2139,6 @@ class NativeCullingParityTest(unittest.TestCase):
         )[0]
 
         self.assertIn("GeometryReader { gridGeometry in", culling)
-        self.assertIn(".background {", culling)
         grid = culling.split("ScrollViewReader", 1)[1].split(
             ".frame(minHeight: 120", 1
         )[0]
@@ -1966,10 +2147,15 @@ class NativeCullingParityTest(unittest.TestCase):
                     GeometryReader""",
             grid,
         )
-        self.assertIn("GridItem(.flexible(minimum: 0), spacing: 8)", culling)
+        self.assertIn("CullingGridLayout.viewport(", culling)
+        self.assertIn("repeating: GridItem(", culling)
+        self.assertIn(".fixed(CGFloat(layout.columnWidth))", culling)
+        self.assertIn("spacing: CGFloat(CullingGridLayout.spacing)", culling)
+        self.assertNotIn("GridItem(.flexible(minimum: 0)", culling)
         self.assertNotIn("GridItem(.flexible(minimum: 84)", culling)
         self.assertIn("model.updateCullingGridWidth", culling)
-        self.assertIn("width: CGFloat(model.cullingGridColumnWidth)", culling)
+        self.assertIn("width: CGFloat(layout.width)", culling)
+        self.assertIn("ScrollView(.vertical)", culling)
         self.assertIn(".clipped()", culling)
         self.assertIn("Button(\"−\") { decreaseCullingThumbnailSize() }", culling)
         self.assertIn("Button(\"+\") { increaseCullingThumbnailSize() }", culling)
@@ -1998,6 +2184,12 @@ class NativeCullingParityTest(unittest.TestCase):
 
         self.assertIn("cullingSelection.selectedInDisplayOrder", model)
         self.assertIn("public var selectedInDisplayOrder", selection)
+        self.assertIn("public mutating func replaceItemsEnsuringSelection", selection)
+        self.assertIn("if cullingSelection.selectedIDs.isEmpty", model)
+        culling_view = backstage_ui_source().split("struct CullingView", 1)[1].split(
+            "private struct CullingAssetCard", 1
+        )[0]
+        self.assertNotIn('Button("Clear selection")', culling_view)
         self.assertIn("LifecycleActionReceipt.summarize(", model)
         self.assertIn("Affected \\(affected.formatted())", lifecycle)
         self.assertIn("skipped \\(skipped.formatted())", lifecycle)
@@ -2069,9 +2261,9 @@ class NativeCullingParityTest(unittest.TestCase):
         app = (source_dir / "PhotosByElieBackstageApp.swift").read_text(
             encoding="utf-8"
         )
-        self.assertIn("CullingView(model: model)", app)
-        self.assertIn("ReviewView(model: model)", app)
-        self.assertIn("UploadView(model: model)", app)
+        self.assertIn("CullingView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)", app)
+        self.assertIn("ReviewView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)", app)
+        self.assertIn("UploadView(model: model, isPreviewMode: model.isReadOnlyAccessibilitySmoke)", app)
         self.assertNotIn("MediaLibraryView", app)
         self.assertNotIn("FixtureReviewView", app)
         self.assertNotIn("UploadWorkflowView", app)
@@ -2145,9 +2337,9 @@ class NativeCullingParityTest(unittest.TestCase):
         self.assertIn("Task.sleep(for: .milliseconds(600))", model)
         self.assertNotIn("applyReviewAction", reason_toggle)
         self.assertNotIn("reviewLastAction", reason_toggle)
-        self.assertIn("model.toggleReviewAIReason(reason)", inspector)
+        self.assertNotIn("model.toggleReviewAIReason(reason)", inspector)
         self.assertNotIn("await model.toggleReviewAIReason(reason)", inspector)
-        self.assertIn('Text("Mark for AI review")', inspector)
+        self.assertIn('Text("AI instructions")', inspector)
         self.assertNotIn("reviewAIRequestButtonLabel", inspector)
         self.assertIn("model.updateReviewAINote($0)", inspector)
         self.assertNotIn("scheduleReviewAIRequestAutosave", model)
@@ -2179,20 +2371,14 @@ class NativeCullingParityTest(unittest.TestCase):
             "confirmingSelectedPublication: $confirmingSelectedPublication",
             backstage_ui_source(),
         )
-        self.assertIn('Button("Needs AI")', inspector)
-        self.assertIn("await model.markReviewSelectionNeedsAI()", inspector)
-        self.assertIn(".disabled(!model.canMarkReviewSelectionNeedsAI)", inspector)
-        self.assertIn(
-            "Prepare the reasons and optional note, then press Needs AI",
-            inspector,
-        )
-        self.assertNotIn("hasExplicitPendingMetadataEdit", model)
-        self.assertIn("if action == .approve", model)
-        self.assertIn('Button(model.isRunningAIPass ? "AI pass running…" : "Run AI pass now")', ui)
-        self.assertIn(".disabled(!model.canRunAIProposalPass)", ui)
+        self.assertIn("model.performReviewAI()", inspector)
+        self.assertIn("model.hasPendingReviewAI ? model.isReviewMutationBlocked : !model.canPerformReviewAI", inspector)
+        self.assertIn("Optional detailed instructions for AI", inspector)
+        for obsolete in ["Needs AI", "Run AI pass now", "Nightly AI", "title/keyword AI requested", "Mark for AI review", "Generate visual draft"]:
+            self.assertNotIn(obsolete, ui)
         actions = inspector.split('Button("Approve")', 1)[1].split("Divider()", 1)[0]
         self.assertIn('Button("Hide")', actions)
-        self.assertIn('Button("Needs AI")', actions)
+        self.assertIn("model.performReviewAI()", actions)
         self.assertNotIn('Button("Propagate")', actions)
         self.assertNotIn("Propagate for the two-hour shoot", inspector)
         self.assertIn('Image(systemName: "checkmark.circle.fill")', ui)
@@ -2276,18 +2462,18 @@ class NativeCullingParityTest(unittest.TestCase):
             1,
         )[1].split("private func clearReviewDraft()", 1)[0]
         preservation = model.split(
-            "private func preserveCurrentReviewDraft()", 1
+            "func preserveCurrentReviewDraft()", 1
         )[1].split("private func scheduleReviewMetadataAutosave", 1)[0]
 
         self.assertNotIn('Button("Load proposals")', review)
         self.assertIn("await model.refreshReviewAIAvailability()", review)
         self.assertIn("func refreshReviewAIAvailability()", model)
-        self.assertIn("reviewAIAvailabilityToken", model)
-        self.assertIn("reviewAIWindowRefreshPending", model)
+        self.assertIn("reviewWorkflow.aiAvailabilityToken", model)
+        self.assertIn("reviewWorkflow.consumeAIWindowRefresh()", model)
         self.assertIn("preservedSelectedIDs", loader)
         self.assertIn("preservedFocusedID", loader)
-        self.assertIn("hasManualEdits", hydration)
-        self.assertIn("conflicts.insert(item.id)", hydration)
+        self.assertIn("BackstageReviewWorkflowState.hydrateProposalDrafts(", hydration)
+        # Manual drafts survive newer proposals in executable workflow-state tests.
         self.assertIn("existing.hasManualEdits", preservation)
         self.assertNotIn("markAIProposalsLoaded", hydration)
         self.assertIn('Button("Replace ', review)
@@ -2323,7 +2509,7 @@ class NativeCullingParityTest(unittest.TestCase):
         ):
             self.assertNotIn(retired, model)
         self.assertIn('Button("Approve")', review)
-        self.assertIn('Button("Needs AI")', review)
+        self.assertIn("model.performReviewAI()", review)
         self.assertNotIn('Button("Reject")', review)
         self.assertNotIn('Button("Block"', review)
 
@@ -2514,8 +2700,13 @@ class NativeCullingParityTest(unittest.TestCase):
 
         self.assertIn("Opening the workspace automatically reads", guide)
         self.assertNotIn("**Check for updates**", guide)
-        self.assertIn("there is no second confirmation dialog", guide)
-        self.assertIn("without a second confirmation dialog", update_contract)
+        self.assertIn(
+            "no Finder review step, second confirmation dialog, or follow-up launch",
+            guide,
+        )
+        self.assertIn("Install and run new version", update_contract)
+        self.assertIn("without another confirmation", update_contract)
+        self.assertIn("or intermediary click", update_contract)
         self.assertIn("sole normal editable authority", catalog_contract)
         self.assertIn("sole normal editable authority", scripts_guide)
         self.assertNotIn("moving toward two SQLite files", catalog_contract)

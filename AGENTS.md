@@ -29,9 +29,30 @@ Repo-level working preferences for `/Users/ecohen/Dev/PhotosByElie`.
 - Make small, clear commits with the prefix `photosbyelie:`.
 - Use branches for larger changes; preferred branch prefix: `codex/`.
 
+## PBB Straight-Line Cycle
+
+- Follow [`docs/sops/PBB_SEQUENTIAL_CYCLE_SOP.md`](./docs/sops/PBB_SEQUENTIAL_CYCLE_SOP.md) for PhotosByElie Backstage (`PBB`) ticket work.
+- Keep exactly one PBB ticket active and use the single canonical `release/backstage` worktree and branch. Do not create a branch or worktree per PBB ticket.
+- Clarify the ticket with Elie before coding when product intent is material, then code, test, compile, sign, install, launch, and present that exact local build for acceptance.
+- Elie's rejection keeps the same ticket `In Progress` and returns it to implementation. Elie's acceptance moves that ticket to `Verified` with commit/build evidence before the next PBB ticket is selected from a fresh YouTrack read.
+- PBE remains a separate web/customer release line. Do not fold PBE source, ticket, deployment, or acceptance work into the PBB cycle.
+- Shared contracts flow from reviewed `origin/main` into the clean canonical PBB line. Follow the shared-sync section of the PBB SOP; never merge PBB wholesale back into PBE or force-push either canonical branch.
+
 ## Versioning
 
 - Follow `~/Dev/.SOPs/VERSIONING_SOP.md`.
+
+## Backstage Release Default
+
+- When a Backstage code change is complete and its release checks pass, finish
+  the same cycle by compiling and signing the app, promoting the reviewed
+  source to `refs/heads/release/backstage`, and publishing the verified archive
+  and update manifest. Do not stop at a source-ready or candidate-only state
+  unless a real build, signing, test, network, or credential blocker prevents
+  publication.
+- Publication makes the build available for download. Installation and live UI
+  acceptance remain separately reported evidence; never claim either unless it
+  was actually performed.
 
 ## Timelog
 

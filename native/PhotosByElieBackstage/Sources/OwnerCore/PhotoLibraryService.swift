@@ -55,6 +55,22 @@ public struct PhotoPreview: Sendable, Equatable {
     }
 }
 
+public extension PhotoPreview {
+    static func fromLocalImageData(
+        _ data: Data,
+        assetID: String,
+        maxPixelSize: Int,
+        currentImageByteCount: Int64? = nil
+    ) throws -> PhotoPreview {
+        try PhotoKitLibraryService.previewFromImageData(
+            data,
+            localIdentifier: assetID,
+            maxPixelSize: maxPixelSize,
+            currentImageByteCount: currentImageByteCount
+        )
+    }
+}
+
 public struct PhotoExportReceipt: Sendable, Equatable {
     public var assetID: String
     public var filename: String
@@ -62,6 +78,22 @@ public struct PhotoExportReceipt: Sendable, Equatable {
     public var uniformTypeIdentifier: String
     public var byteCount: Int64
     public var checksumSHA256: String
+
+    public init(
+        assetID: String,
+        filename: String,
+        destination: URL,
+        uniformTypeIdentifier: String,
+        byteCount: Int64,
+        checksumSHA256: String
+    ) {
+        self.assetID = assetID
+        self.filename = filename
+        self.destination = destination
+        self.uniformTypeIdentifier = uniformTypeIdentifier
+        self.byteCount = byteCount
+        self.checksumSHA256 = checksumSHA256
+    }
 }
 
 public enum PhotoLibraryError: Error, Sendable, Equatable {
@@ -81,8 +113,9 @@ enum PhotoLibraryIdentifier {
         let value = identifier.hasPrefix(cloudPrefix)
             ? String(identifier.dropFirst(cloudPrefix.count))
             : identifier
-        let components = value.split(separator: ":", omittingEmptySubsequences: false)
-        guard components.count == 3,
+        let components = value.components(separatedBy: ":")
+        guard value.utf8.count <= 2_048,
+              components.count >= 3,
               UUID(uuidString: String(components[0])) != nil,
               components[1].count == 3,
               components[1].allSatisfy(\.isNumber),
@@ -94,7 +127,25 @@ enum PhotoLibraryIdentifier {
                       || scalar == "="
               })
         else { return nil }
+        if components.count > 3 {
+            // Legacy index rows can qualify the cloud identity with the local
+            // library path. Preserve it for PhotoKit; never open that path or
+            // infer a replacement from the photo's filename.
+            let library = components.dropFirst(3).joined(separator: ":")
+            guard library.hasPrefix("/"), library.hasSuffix(".photoslibrary"),
+                  !library.unicodeScalars.contains(where: {
+                      $0.properties.generalCategory == .control
+                          || $0.properties.generalCategory == .format
+                  }),
+                  !library.components(separatedBy: "/").contains("..") else { return nil }
+        }
         return value
+    }
+
+    static func cloudLookupValues(from identifier: String) -> [String] {
+        guard let value = cloudValue(from: identifier) else { return [] }
+        let canonical = value.components(separatedBy: ":").prefix(3).joined(separator: ":")
+        return value == canonical ? [value] : [value, canonical]
     }
 }
 
@@ -104,7 +155,7 @@ extension PhotoLibraryError: LocalizedError {
         case .accessDenied:
             return "Photos access is unavailable for Backstage. Choose Allow Photos or grant Full Access in System Settings."
         case .assetNotFound:
-            return "This photo is unavailable in the current Photos library. Retry after Photos sync completes."
+            return "Photos cannot find this photo in the current library. If it was deleted, restore it in Photos → Recently Deleted. Refresh & discover checks the current Gallery page; Full library audit checks the whole library."
         case .unsupportedMediaType:
             return "Backstage source workflows accept still photos only."
         case .resourceNotFound:
@@ -123,7 +174,11 @@ public protocol PhotoLibraryServing: Sendable {
     func authorization() -> PhotoLibraryAccess
     func requestAuthorization() async -> PhotoLibraryAccess
     func fetch(limit: Int) async -> [PhotoLibraryItem]
+    /// Omitted identifiers are unknown, not missing. Implementations must not
+    /// infer deletion from a partial fetch, a download failure or limited access.
+    func sourceAvailability(identifiers: [String]) async throws -> [String: Bool]
     func libraryIndex(limit: Int, offset: Int, dateFrom: Date?, dateTo: Date?) async throws -> Data
+    func libraryChangesPage(sessionID: String, checkpoint: String?, limit: Int, offset: Int) async throws -> Data
     func identityMap(localIdentifiers: [String]) async throws -> Data
     func preview(localIdentifier: String, maxPixelSize: Int) async throws -> PhotoPreview
     func cullingPreview(localIdentifier: String, maxPixelSize: Int) async throws -> PhotoPreview
@@ -150,11 +205,20 @@ public protocol PhotoLibraryServing: Sendable {
         to directory: URL,
         allowICloudDownloads: Bool
     ) async throws -> PhotoExportReceipt
+    func exportOriginalMaster(
+        localIdentifier: String,
+        to directory: URL,
+        allowICloudDownloads: Bool
+    ) async throws -> PhotoExportReceipt
     func metadataReadMany(assetIDs: [String]) async throws -> Data
     func metadataApplyMany(requests: [PhotoMetadataApplyRequest]) async throws -> Data
 }
 
 public extension PhotoLibraryServing {
+    func libraryChangesPage(sessionID: String, checkpoint: String?, limit: Int, offset: Int) async throws -> Data {
+        throw PhotoLibraryError.metadataFailed("This Photos reader does not support persistent sync.")
+    }
+    func sourceAvailability(identifiers: [String]) async throws -> [String: Bool] { [:] }
     func cullingPreview(localIdentifier: String, maxPixelSize: Int) async throws -> PhotoPreview {
         try await preview(localIdentifier: localIdentifier, maxPixelSize: maxPixelSize)
     }
@@ -207,6 +271,18 @@ public extension PhotoLibraryServing {
         allowICloudDownloads: Bool
     ) async throws -> PhotoExportReceipt {
         try await exportOriginal(localIdentifier: localIdentifier, to: directory)
+    }
+
+    func exportOriginalMaster(
+        localIdentifier: String,
+        to directory: URL,
+        allowICloudDownloads: Bool
+    ) async throws -> PhotoExportReceipt {
+        try await exportOriginal(
+            localIdentifier: localIdentifier,
+            to: directory,
+            allowICloudDownloads: allowICloudDownloads
+        )
     }
 
     func metadataReadMany(assetIDs: [String]) async throws -> Data {
@@ -1508,6 +1584,53 @@ public struct PhotoKitLibraryService: PhotoLibraryServing, @unchecked Sendable {
         )
     }
 
+    /// Exports the real PhotoKit master for an external editor. Unlike the
+    /// publication-oriented original export, this never substitutes a
+    /// recovered JPEG derivative for an available RAW master.
+    public func exportOriginalMaster(
+        localIdentifier: String,
+        to directory: URL,
+        allowICloudDownloads: Bool
+    ) async throws -> PhotoExportReceipt {
+        try requireAccess()
+        let asset = try asset(localIdentifier)
+        guard let resource = preferredRAWResource(for: asset) ?? preferredOriginalResource(for: asset) else {
+            throw PhotoLibraryError.resourceNotFound(localIdentifier)
+        }
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let destination = uniqueDestination(
+            directory: directory,
+            filename: resource.originalFilename
+        )
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = allowICloudDownloads
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            PHAssetResourceManager.default().writeData(
+                for: resource,
+                toFile: destination,
+                options: options
+            ) { error in
+                if let error {
+                    continuation.resume(throwing: PhotoLibraryError.exportFailed(error.localizedDescription))
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+        let values = try destination.resourceValues(forKeys: [.fileSizeKey])
+        return PhotoExportReceipt(
+            assetID: localIdentifier,
+            filename: resource.originalFilename,
+            destination: destination,
+            uniformTypeIdentifier: resource.uniformTypeIdentifier,
+            byteCount: Int64(values.fileSize ?? 0),
+            checksumSHA256: try sha256(of: destination)
+        )
+    }
+
     public func exportOriginal(
         localIdentifier: String,
         to directory: URL,
@@ -1592,7 +1715,13 @@ public struct PhotoKitLibraryService: PhotoLibraryServing, @unchecked Sendable {
         }
     }
 
-    private func libraryIndexRow(
+    /// Check resources before cloud-identity/metadata work. RAW-only exclusion
+    /// must remain cheap during a complete persistent-sync baseline.
+    func isLibraryIndexEligible(_ asset: PHAsset, recovered: Bool) -> Bool {
+        recovered || preferredAcceptedStillResource(for: asset) != nil
+    }
+
+    func libraryIndexRow(
         _ asset: PHAsset,
         index: Int,
         cloudIdentifier: String,
@@ -1760,7 +1889,7 @@ public struct PhotoKitLibraryService: PhotoLibraryServing, @unchecked Sendable {
         return []
     }
 
-    private func cloudIdentifiers(for localIdentifiers: [String]) -> [String: String] {
+    func cloudIdentifiers(for localIdentifiers: [String]) -> [String: String] {
         guard #available(macOS 12.0, *) else { return [:] }
         var resolved: [String: String] = [:]
         // PhotoKit accepts a collection and is markedly faster in bounded
@@ -1881,19 +2010,31 @@ public struct PhotoKitLibraryService: PhotoLibraryServing, @unchecked Sendable {
         let asset: PHAsset
         if let localAsset = fetchAsset(localIdentifier: identifier) {
             asset = localAsset
-        } else if #available(macOS 12.0, *),
-                  let cloudValue = PhotoLibraryIdentifier.cloudValue(from: identifier) {
+        } else if #available(macOS 12.0, *) {
             // Fixture IDs are stable across Macs while PhotoKit local
             // identifiers are library-local. Resolve the canonical cloud ID
             // when the connector does not provide a local Photos ID.
-            let cloudIdentifier = PHCloudIdentifier(stringValue: cloudValue)
-            let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: [cloudIdentifier])
-            guard let result = mappings[cloudIdentifier],
-                  case .success(let localIdentifier) = result,
-                  let mappedAsset = fetchAsset(localIdentifier: localIdentifier) else {
+            var resolved: PHAsset?
+            for cloudValue in PhotoLibraryIdentifier.cloudLookupValues(from: identifier) {
+                // Canonical legacy values can resolve directly even when
+                // PhotoKit cloud mapping has no entry for that serialization.
+                if let directAsset = fetchAsset(localIdentifier: cloudValue) {
+                    resolved = directAsset
+                    break
+                }
+                let cloudIdentifier = PHCloudIdentifier(stringValue: cloudValue)
+                let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: [cloudIdentifier])
+                if let result = mappings[cloudIdentifier],
+                   case .success(let localIdentifier) = result,
+                   let mappedAsset = fetchAsset(localIdentifier: localIdentifier) {
+                    resolved = mappedAsset
+                    break
+                }
+            }
+            guard let resolved else {
                 throw PhotoLibraryError.assetNotFound(identifier)
             }
-            asset = mappedAsset
+            asset = resolved
         } else {
             throw PhotoLibraryError.assetNotFound(identifier)
         }
@@ -1907,9 +2048,12 @@ public struct PhotoKitLibraryService: PhotoLibraryServing, @unchecked Sendable {
     }
 
     private func fetchAsset(localIdentifier: String) -> PHAsset? {
-        PHAsset.fetchAssets(
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = true
+        options.includeAllBurstAssets = true
+        return PHAsset.fetchAssets(
             withLocalIdentifiers: [localIdentifier],
-            options: nil
+            options: options
         ).firstObject
     }
 

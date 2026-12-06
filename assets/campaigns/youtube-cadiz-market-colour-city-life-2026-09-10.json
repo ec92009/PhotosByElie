@@ -1,0 +1,30 @@
+{
+  "id": "youtube-cadiz-market-colour-city-life-2026-09-10",
+  "source": "YouTube",
+  "public": true,
+  "title": "Cádiz: Market Colour and City Life",
+  "eyebrow": "Spain · Photographs",
+  "description": "Eight photographs explore Cádiz’s central seafood market: Atlantic catch arranged in bright colour, close details and everyday coastal life. Explore the still photographs behind the film. Music: \"Passionate Flamenco Instrumental\" by nickpanekAIassets via Pixabay.",
+  "heroPhotoId": "001-fa0132915e",
+  "primaryPhotoIds": [
+    "001-fa0132915e",
+    "001-e18586e43a",
+    "001-5ac565421c",
+    "001-b4789863d7",
+    "001-2ae9cbf3eb",
+    "001-80f57211d9",
+    "001-7662f42708",
+    "001-b19fd18ab0"
+  ],
+  "relatedPhotoIds": [],
+  "video": {
+    "provider": "youtube",
+    "videoId": "k5jadMibpMA",
+    "shortId": "2966g9LRAJQ",
+    "title": "Cádiz: Market Colour and City Life | Photos By Elie",
+    "durationSeconds": 40,
+    "visibility": "public",
+    "portraitMp4": "./assets/campaign-media/cadiz-2026-09-10-84b80666.mp4",
+    "musicCredit": "Music: \"Passionate Flamenco Instrumental\" by nickpanekAIassets via Pixabay"
+  }
+}

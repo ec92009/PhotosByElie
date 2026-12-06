@@ -1,13 +1,9 @@
 import Foundation
 import SQLite3
 
-/// The first native parity slice for the latency-sensitive Review path.
-///
-/// This store is deliberately not wired into Backstage yet. It mirrors the
-/// existing Python Hide/Undo transaction against a copied Owner.sqlite so the
-/// migration can be verified before the live service changes process
-/// boundaries. The database remains the source of truth; no JSON IPC or
-/// connector process is involved here.
+/// Native Review transactions and read-only windows over canonical Owner SQLite.
+/// LocalFixtureReviewService uses this store; copied-database parity tests verify
+/// metadata, placement, independent AI request scopes and atomic Undo.
 public enum OwnerReviewSQLiteError: Error, Equatable, LocalizedError {
     case unavailable(String)
     case invalid(String)
@@ -43,6 +39,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
         mode: FixtureReviewMode = .backfill,
         stateFilters: [String]? = ["picked"],
         proposalAvailableOnly: Bool = false,
+        rawBackingOnly: Bool = false,
         mediaFilters: [String] = ["photos", "videos"],
         offset: Int = 0,
         limit: Int = 200,
@@ -58,7 +55,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
         let effectiveStates = stateFilters == nil
             ? (mode == .full ? ["picked", "approved", "hidden"] : ["picked"])
             : selectedStates
-        let includeApproved = stateFilters != nil || mode == .full
+        let includeApproved = effectiveStates.contains("approved")
         let includeHidden = effectiveStates.contains("hidden")
         let selectedMedia = Set(mediaFilters.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
             .intersection(["photos", "videos"])
@@ -66,8 +63,35 @@ public struct OwnerReviewSQLiteStore: Sendable {
             databaseURL: databaseURL,
             busyTimeoutMilliseconds: busyTimeoutMilliseconds
         )
+        connection.fixtureID = cleanFixtureID
+        try connection.seedFixtureEditions()
+        let scoped = try connection.hasFixtureEditions
+        let visualRequestSelect = try ReviewMutationContext.visualRequestSelect(connection)
         let countryCapability = try countryWriteCapability(connection)
         let proposalColumns = try connection.tableColumns("asset_ai_proposals")
+        let sourceVersionsAvailable = !(try connection.tableColumns("asset_source_versions")).isEmpty
+        let sourceVersionSelect = sourceVersionsAvailable
+            ? "COALESCE(latest_source_version.version_id, '') AS source_version_id"
+            : "'' AS source_version_id"
+        let sourceVersionJoin = scoped
+            ? "LEFT JOIN asset_source_versions AS latest_source_version ON latest_source_version.version_id=editorial.source_version_id AND latest_source_version.asset_id=asset.asset_id"
+            : sourceVersionsAvailable
+            ? """
+              LEFT JOIN asset_source_versions AS latest_source_version
+                ON latest_source_version.version_id = (
+                  SELECT source_version.version_id
+                  FROM asset_source_versions AS source_version
+                  WHERE source_version.asset_id = asset.asset_id
+                    AND source_version.source_exists = 1
+                  ORDER BY source_version.created_at DESC, source_version.version_id DESC
+                  LIMIT 1
+                )
+              """
+            : ""
+        let uploadedPredicate = sourceVersionsAvailable
+            ? "(delivery.delivery_state = 'live' AND COALESCE(delivery.source_version_hash, '') <> '' AND delivery.source_version_hash = COALESCE(latest_source_version.version_id, ''))"
+            : "delivery.delivery_state = 'live'"
+        let currentDeliverySelect = scoped ? "CASE WHEN editorial.editorial_state != 'approved' THEN 'not-ready' ELSE COALESCE(delivery.delivery_state, 'needs-upload') END" : "CASE WHEN delivery.delivery_state = 'live' AND NOT (\(uploadedPredicate)) THEN 'needs-upload' ELSE COALESCE(delivery.delivery_state, 'not-ready') END"
         let proposalCountrySelect = proposalColumns.contains("proposed_country")
             ? "COALESCE(available_proposal.proposed_country, '') AS proposal_country, COALESCE(available_proposal.country_source, '') AS proposal_country_source"
             : "'' AS proposal_country, '' AS proposal_country_source"
@@ -80,6 +104,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
         }
 
         var predicates = [
+            "COALESCE(decision.pick_state, '') <> 'hidden'",
             "(asset.missing_at IS NULL OR asset.missing_at = '')",
             """
             NOT EXISTS (
@@ -89,7 +114,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
                 AND tombstone.tombstone_state = 'active'
             )
             """,
-            "current_decision.placement_state IN ('picked'\(includeHidden ? ", 'hidden'" : ""))",
+            effectiveStates.contains("uploaded") ? (includeHidden ? "1 = 1" : "current_decision.placement_state != 'hidden'") : "current_decision.placement_state IN ('picked'\(includeHidden ? ", 'hidden'" : ""))",
         ]
         let bindings: [ReviewSQLiteBinding] = [.string(cleanFixtureID)]
 
@@ -97,18 +122,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
             predicates.append("editorial.editorial_state != 'approved'")
         }
         if stateFilters != nil {
-            let statePredicates = effectiveStates.compactMap { state -> String? in
-                switch state {
-                case "picked":
-                    return "(current_decision.placement_state = 'picked' AND editorial.editorial_state != 'approved')"
-                case "approved":
-                    return "(current_decision.placement_state = 'picked' AND editorial.editorial_state = 'approved')"
-                case "hidden":
-                    return "current_decision.placement_state = 'hidden'"
-                default:
-                    return nil
-                }
-            }
+            let statePredicates = effectiveStates.compactMap { reviewStatusPredicate($0, uploadedPredicate: uploadedPredicate) }
             predicates.append(
                 statePredicates.isEmpty ? "0 = 1" : "(" + statePredicates.joined(separator: " OR ") + ")"
             )
@@ -125,6 +139,26 @@ public struct OwnerReviewSQLiteStore: Sendable {
                 """
             )
         }
+        if rawBackingOnly {
+            predicates.append(
+                """
+                (
+                  upper(COALESCE(json_extract(asset.raw_json, '$.resourceFormat'), '')) = 'RAW'
+                  OR upper(COALESCE(json_extract(asset.raw_json, '$.preferredResourceFormat'), '')) = 'RAW'
+                  OR EXISTS (
+                    SELECT 1
+                    FROM json_each(COALESCE(json_extract(asset.raw_json, '$.resourceFormats'), '[]')) AS format
+                    WHERE upper(trim(format.value)) = 'RAW'
+                  )
+                  OR EXISTS (
+                    SELECT 1
+                    FROM json_each(COALESCE(json_extract(asset.raw_json, '$.resources'), '[]')) AS resource
+                    WHERE upper(trim(json_extract(resource.value, '$.format'))) = 'RAW'
+                  )
+                )
+                """
+            )
+        }
         if selectedMedia != ["photos", "videos"] {
             if selectedMedia.isEmpty {
                 predicates.append("0 = 1")
@@ -137,7 +171,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
 
         let rows = try connection.query(
             """
-            SELECT asset.asset_id,
+            SELECT asset.asset_id, \(scoped ? "1" : "0") AS fixture_scoped,
                    COALESCE(asset.source_anchor, '') AS source_anchor,
                    COALESCE(asset.raw_json, '{}') AS raw_json,
                    COALESCE(asset.filename, '') AS filename,
@@ -149,13 +183,15 @@ public struct OwnerReviewSQLiteStore: Sendable {
                    COALESCE(asset.photos_keywords_json, '[]') AS photos_keywords_json,
                    COALESCE(asset.location_label, '') AS location_label,
                    COALESCE(asset.location_keywords_json, '[]') AS location_keywords_json,
+                   \(sourceVersionSelect),
                    current_decision.placement_state AS placement_state,
-                   COALESCE(decision.title, '') AS decision_title,
+                   COALESCE(\(scoped ? "editorial.title" : "decision.title"), '') AS decision_title,
                    COALESCE(decision.caption, '') AS decision_caption,
-                   COALESCE(decision.keywords_json, '[]') AS decision_keywords_json,
+                   COALESCE(\(scoped ? "editorial.keywords_json" : "decision.keywords_json"), '[]') AS decision_keywords_json,
                    COALESCE(decision.rating, 0) AS rating,
                    COALESCE(decision.color, '') AS color,
                    editorial.editorial_state AS editorial_state,
+                   \(visualRequestSelect),
                    COALESCE(editorial.ai_reasons_json, '[]') AS ai_reasons_json,
                    COALESCE(editorial.ai_note, '') AS ai_note,
                    COALESCE(editorial.ai_attempt_count, 0) AS ai_attempt_count,
@@ -172,7 +208,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
                    COALESCE(available_proposal.reasoning_effort, '') AS proposal_reasoning_effort,
                    COALESCE(available_proposal.vision, 0) AS proposal_vision,
                    COALESCE(available_proposal.model_ladder, '[]') AS proposal_model_ladder,
-                   COALESCE(delivery.delivery_state, 'not-ready') AS delivery_state,
+                   \(currentDeliverySelect) AS delivery_state,
                    CAST(COALESCE(
                      json_extract(asset.raw_json, '$.originalByteCount'),
                      json_extract(asset.raw_json, '$.original_byte_count'),
@@ -185,15 +221,19 @@ public struct OwnerReviewSQLiteStore: Sendable {
              AND current_decision.eligibility_state = 'active'
             LEFT JOIN sidecar_decisions AS decision
               ON decision.asset_id = asset.asset_id
-            JOIN asset_editorial_state AS editorial
+            JOIN \(scoped ? "fixture_asset_editions" : "asset_editorial_state") AS editorial
               ON editorial.asset_id = asset.asset_id
-            JOIN asset_delivery_state AS delivery
+              \(scoped ? "AND editorial.fixture_id=current_decision.fixture_id" : "")
+            LEFT JOIN \(scoped ? "fixture_edition_delivery" : "asset_delivery_state") AS delivery
               ON delivery.asset_id = asset.asset_id
+              \(scoped ? "AND delivery.fixture_id=editorial.fixture_id AND delivery.revision_hash=editorial.approved_revision_hash" : "")
+            \(sourceVersionJoin)
             LEFT JOIN asset_ai_proposals AS available_proposal
               ON available_proposal.proposal_id = (
                 SELECT latest_proposal.proposal_id
                 FROM asset_ai_proposals AS latest_proposal
                 WHERE latest_proposal.asset_id = asset.asset_id
+                  \(scoped ? "AND latest_proposal.fixture_id = current_decision.fixture_id" : "")
                   AND (
                     latest_proposal.status IN ('ready', 'loaded')
                     OR (
@@ -221,7 +261,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
         var items = searchedRows.map(reviewWindowItem)
         for index in items.indices {
             let context = try countryContext(connection, assetID: items[index].id)
-            items[index].country = context.country
+            items[index].country = try connection.fixtureEdition(items[index].id)?["country"]?.stringValue ?? context.country
             items[index].suggestedCountry = context.suggested
             items[index].countrySuggestionSource = context.source
         }
@@ -243,7 +283,8 @@ public struct OwnerReviewSQLiteStore: Sendable {
                 }
             }.count,
             hidden: items.filter { $0.workflowStage == .hiddenFromFixture }.count,
-            countryMissing: items.filter { $0.country.isEmpty }.count
+            countryMissing: items.filter { $0.country.isEmpty }.count,
+            availableProposals: items.filter(\.proposalReady).count
         )
         let outputStates = stateFilters ?? (mode == .full ? ["picked", "approved", "hidden"] : ["picked"])
         return FixtureReviewWindow(
@@ -251,6 +292,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
             mode: mode,
             reviewStateFilters: outputStates,
             proposalAvailableOnly: proposalAvailableOnly,
+            rawBackingOnly: rawBackingOnly,
             mediaFilters: mediaFilters,
             offset: safeOffset,
             limit: safeLimit,
@@ -278,6 +320,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
         proposalID: String? = nil,
         aiReasons: [String] = [],
         aiNote: String = "",
+        visualAIReasons: [String] = [],
         actor: String = "owner",
         now: Date = Date()
     ) throws -> FixtureReviewResult {
@@ -307,12 +350,17 @@ public struct OwnerReviewSQLiteStore: Sendable {
             databaseURL: databaseURL,
             busyTimeoutMilliseconds: busyTimeoutMilliseconds
         )
+        connection.fixtureID = fixtureID
+        try connection.seedFixtureEditions()
         let proposalColumns = try connection.tableColumns("asset_ai_proposals")
+        let externalEditLocksAvailable = !(try connection.tableColumns("external_edit_asset_locks")).isEmpty
+        let sourceVersionsAvailable = !(try connection.tableColumns("asset_source_versions")).isEmpty
         let proposedCountrySelect = proposalColumns.contains("proposed_country")
             ? "proposed_country"
             : "'' AS proposed_country"
 
         return try connection.transaction {
+            try ReviewMutationContext.prepareSchema(connection)
             guard try connection.queryOne(
                 "SELECT fixture_id FROM fixtures WHERE fixture_id = ? AND archived_at IS NULL",
                 bindings: [.string(fixtureID)]
@@ -330,6 +378,19 @@ public struct OwnerReviewSQLiteStore: Sendable {
             }
             guard !cleanIDs.isEmpty else {
                 throw OwnerReviewSQLiteError.invalid("review action has no eligible targets")
+            }
+
+            if externalEditLocksAvailable {
+                for assetID in cleanIDs {
+                    if try connection.queryOne(
+                        "SELECT asset_id FROM external_edit_asset_locks WHERE asset_id = ?",
+                        bindings: [.string(assetID)]
+                    ) != nil {
+                        throw OwnerReviewSQLiteError.conflict(
+                            "Finish or cancel the active external edit before changing this photo."
+                        )
+                    }
+                }
             }
 
             for assetID in cleanIDs {
@@ -368,11 +429,11 @@ public struct OwnerReviewSQLiteStore: Sendable {
                         SELECT proposal_id, proposed_title, proposed_keywords_json,
                                \(proposedCountrySelect)
                         FROM asset_ai_proposals
-                        WHERE asset_id = ? AND status IN ('ready', 'loaded')
+                        WHERE asset_id = ? \(proposalColumns.contains("fixture_id") ? "AND fixture_id = ?" : "") AND status IN ('ready', 'loaded')
                         ORDER BY attempt DESC, created_at DESC, proposal_id DESC
                         LIMIT 1
                         """,
-                        bindings: [.string(assetID)]
+                        bindings: [.string(assetID)] + (proposalColumns.contains("fixture_id") ? [.string(fixtureID)] : [])
                     ) {
                         activeProposals[assetID] = proposal
                     }
@@ -390,7 +451,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
             let explicitCountry = country.map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }
-            let sourceDecision = try connection.queryOne(
+            let sourceDecision = try connection.fixtureEdition(cleanAnchor) ?? connection.queryOne(
                 "SELECT title, keywords_json FROM sidecar_decisions WHERE asset_id = ?",
                 bindings: [.string(cleanAnchor)]
             ) ?? [:]
@@ -402,406 +463,30 @@ public struct OwnerReviewSQLiteStore: Sendable {
             let sourceTitle = explicitTitle ?? sourceMetadata.title
             let sourceKeywords = explicitKeywords.map(JSONValue.array) ?? sourceMetadata.keywords
             let sourceCountry = try explicitCountry
+                ?? connection.fixtureEdition(cleanAnchor)?["country"]?.stringValue
                 ?? countryContext(connection, assetID: cleanAnchor).country
             let cleanAIReasons = unique(aiReasons)
             let cleanAINote = aiNote.trimmingCharacters(in: .whitespacesAndNewlines)
             var pendingPlacements: [(assetID: String, state: String, eligibility: String)] = []
 
+            let mutation = ReviewMutationContext(
+                connection: connection, fixtureID: fixtureID, timestamp: timestamp,
+                actor: actor, sourceVersionsAvailable: sourceVersionsAvailable,
+                beforeReview: beforeReview
+            )
+            let metadata = ReviewMutationMetadata(
+                explicitTitle: explicitTitle, explicitKeywords: explicitKeywords,
+                explicitCountry: explicitCountry, sourceTitle: sourceTitle,
+                sourceKeywords: sourceKeywords, sourceCountry: sourceCountry
+            )
+            let aiRequest = ReviewMutationAIRequest(reasons: cleanAIReasons, note: cleanAINote, visualReasons: visualAIReasons)
             for assetID in cleanIDs {
-                if action == .hide {
-                    let existingPlacement = try connection.queryOne(
-                        """
-                        SELECT placement_state, eligibility_state
-                        FROM fixture_asset_decisions
-                        WHERE fixture_id = ? AND asset_id = ?
-                        """,
-                        bindings: [.string(fixtureID), .string(assetID)]
-                    )
-                    let beforePlacement = existingPlacement?["placement_state"]?.stringValue ?? "undecided"
-                    let beforeEligibility = existingPlacement?["eligibility_state"]?.stringValue ?? "active"
-                    try connection.execute(
-                        """
-                        INSERT INTO fixture_asset_decisions (
-                          fixture_id, asset_id, placement_state, eligibility_state,
-                          source, last_action, created_at, updated_at
-                        ) VALUES (?, ?, 'hidden', 'dormant', 'native', 'review-hidden', ?, ?)
-                        ON CONFLICT(fixture_id, asset_id) DO UPDATE SET
-                          placement_state = 'hidden',
-                          source = 'native',
-                          last_action = 'review-hidden',
-                          updated_at = excluded.updated_at
-                        """,
-                        bindings: [
-                            .string(fixtureID), .string(assetID),
-                            .string(timestamp), .string(timestamp),
-                        ]
-                    )
-                    pendingPlacements.append((assetID, beforePlacement, beforeEligibility))
-
-                    try connection.execute(
-                        """
-                        UPDATE asset_ai_proposals
-                        SET status = 'superseded', decided_at = ?
-                        WHERE asset_id = ? AND status IN ('ready', 'loaded')
-                        """,
-                        bindings: [.string(timestamp), .string(assetID)]
-                    )
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = 'unreviewed', ai_reasons_json = '[]', ai_note = '',
-                            requested_at = NULL, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [.string(timestamp), .string(assetID)]
-                    )
-                } else if action == .returnToReview {
-                    let editorial = try connection.queryOne(
-                        "SELECT editorial_state FROM asset_editorial_state WHERE asset_id = ?",
-                        bindings: [.string(assetID)]
-                    )
-                    guard editorial?["editorial_state"]?.stringValue == "approved" else {
-                        throw OwnerReviewSQLiteError.invalid("asset is not approved: \(assetID)")
-                    }
-                    let delivery = try connection.queryOne(
-                        "SELECT delivery_state FROM asset_delivery_state WHERE asset_id = ?",
-                        bindings: [.string(assetID)]
-                    )
-                    let preservesLiveRendition = delivery?["delivery_state"]?.stringValue == "live"
-                    try connection.execute(
-                        """
-                        UPDATE sidecar_decisions
-                        SET metadata_state = 'unreviewed', last_action = 'return-to-review',
-                            updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [.string(timestamp), .string(assetID)]
-                    )
-                    if !preservesLiveRendition {
-                        try connection.execute(
-                            """
-                            INSERT INTO asset_delivery_state (asset_id, delivery_state, created_at, updated_at)
-                            VALUES (?, 'not-ready', ?, ?)
-                            ON CONFLICT(asset_id) DO UPDATE SET
-                              delivery_state = 'not-ready', updated_at = excluded.updated_at
-                            """,
-                            bindings: [.string(assetID), .string(timestamp), .string(timestamp)]
-                        )
-                    }
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = 'unreviewed', ai_reasons_json = '[]', ai_note = '',
-                            requested_at = NULL, approved_at = NULL, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [.string(timestamp), .string(assetID)]
-                    )
-                } else if action == .requestAI {
-                    let existingPlacement = try connection.queryOne(
-                        """
-                        SELECT placement_state, eligibility_state
-                        FROM fixture_asset_decisions
-                        WHERE fixture_id = ? AND asset_id = ?
-                        """,
-                        bindings: [.string(fixtureID), .string(assetID)]
-                    )
-                    let beforePlacement = existingPlacement?["placement_state"]?.stringValue ?? "undecided"
-                    let beforeEligibility = existingPlacement?["eligibility_state"]?.stringValue ?? "active"
-                    try connection.execute(
-                        """
-                        INSERT INTO fixture_asset_decisions (
-                          fixture_id, asset_id, placement_state, eligibility_state,
-                          source, last_action, created_at, updated_at
-                        ) VALUES (?, ?, 'picked', 'dormant', 'native', 'review-picked', ?, ?)
-                        ON CONFLICT(fixture_id, asset_id) DO UPDATE SET
-                          placement_state = 'picked',
-                          source = 'native',
-                          last_action = 'review-picked',
-                          updated_at = excluded.updated_at
-                        """,
-                        bindings: [
-                            .string(fixtureID), .string(assetID),
-                            .string(timestamp), .string(timestamp),
-                        ]
-                    )
-                    pendingPlacements.append((assetID, beforePlacement, beforeEligibility))
-
-                    try connection.execute(
-                        """
-                        UPDATE asset_ai_proposals
-                        SET status = 'superseded', decided_at = ?
-                        WHERE asset_id = ? AND status IN ('ready', 'loaded')
-                        """,
-                        bindings: [.string(timestamp), .string(assetID)]
-                    )
-                    let hasAIRequest = !cleanAIReasons.isEmpty || !cleanAINote.isEmpty
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = ?, ai_reasons_json = ?, ai_note = ?,
-                            requested_at = ?, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [
-                            .string(hasAIRequest ? "requesting-ai" : "unreviewed"),
-                            .string(try encodeJSON(.array(cleanAIReasons.map(JSONValue.string)))),
-                            .string(hasAIRequest ? cleanAINote : ""),
-                            hasAIRequest ? .string(timestamp) : .null,
-                            .string(timestamp), .string(assetID),
-                        ]
-                    )
-                } else if action == .editMetadata {
-                    let previousReview = beforeReview[assetID]?.objectValue ?? [:]
-                    var afterState = previousReview["editorialState"]?.stringValue ?? "unreviewed"
-                    let previousReasons = previousReview["aiReasons"] ?? .array([])
-                    let previousNote = previousReview["aiNote"]?.stringValue ?? ""
-                    let previousEditorial = try connection.queryOne(
-                        "SELECT approved_at FROM asset_editorial_state WHERE asset_id = ?",
-                        bindings: [.string(assetID)]
-                    ) ?? [:]
-
-                    if let explicitTitle {
-                        try connection.execute(
-                            """
-                            UPDATE sidecar_decisions
-                            SET title = ?, last_action = 'metadata', updated_at = ?
-                            WHERE asset_id = ?
-                            """,
-                            bindings: [.string(explicitTitle), .string(timestamp), .string(assetID)]
-                        )
-                    }
-                    if let explicitKeywords {
-                        try connection.execute(
-                            """
-                            UPDATE sidecar_decisions
-                            SET keywords_json = ?, last_action = 'metadata', updated_at = ?
-                            WHERE asset_id = ?
-                            """,
-                            bindings: [
-                                .string(try encodeJSON(.array(explicitKeywords))),
-                                .string(timestamp), .string(assetID),
-                            ]
-                        )
-                    }
-                    if let explicitCountry {
-                        try setCountry(
-                            connection,
-                            assetID: assetID,
-                            country: explicitCountry,
-                            actor: actor,
-                            timestamp: timestamp
-                        )
-                    }
-
-                    if afterState == "approved" {
-                        try connection.execute(
-                            """
-                            INSERT INTO asset_delivery_state (asset_id, delivery_state, created_at, updated_at)
-                            VALUES (?, 'needs-upload', ?, ?)
-                            ON CONFLICT(asset_id) DO UPDATE SET
-                              delivery_state = 'needs-upload', updated_at = excluded.updated_at
-                            """,
-                            bindings: [.string(assetID), .string(timestamp), .string(timestamp)]
-                        )
-                    } else if afterState == "proposed" {
-                        afterState = "unreviewed"
-                        try connection.execute(
-                            """
-                            UPDATE asset_ai_proposals
-                            SET status = 'accepted', decided_at = ?
-                            WHERE asset_id = ? AND status IN ('ready', 'loaded')
-                            """,
-                            bindings: [.string(timestamp), .string(assetID)]
-                        )
-                    }
-
-                    let approvedAt: ReviewSQLiteBinding
-                    if afterState == "approved" {
-                        approvedAt = .string(timestamp)
-                    } else if let previousApprovedAt = previousEditorial["approved_at"]?.stringValue {
-                        approvedAt = .string(previousApprovedAt)
-                    } else {
-                        approvedAt = .null
-                    }
-                    let requestedAt: ReviewSQLiteBinding = afterState == "requesting-ai"
-                        ? .string(timestamp)
-                        : .null
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = ?, ai_reasons_json = ?, ai_note = ?,
-                            requested_at = ?, approved_at = ?, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [
-                            .string(afterState), .string(try encodeJSON(previousReasons)),
-                            .string(previousNote), requestedAt, approvedAt,
-                            .string(timestamp), .string(assetID),
-                        ]
-                    )
-                } else if action == .propagateCountry || action == .propagateTitle || action == .propagateKeywords {
-                    let previousReview = beforeReview[assetID]?.objectValue ?? [:]
-                    let previousReasons = previousReview["aiReasons"] ?? .array([])
-                    let previousNote = previousReview["aiNote"]?.stringValue ?? ""
-                    let previousEditorial = try connection.queryOne(
-                        "SELECT approved_at FROM asset_editorial_state WHERE asset_id = ?",
-                        bindings: [.string(assetID)]
-                    ) ?? [:]
-                    let afterState = previousReview["editorialState"]?.stringValue ?? "unreviewed"
-
-                    if action == .propagateCountry {
-                        try setCountry(
-                            connection,
-                            assetID: assetID,
-                            country: sourceCountry,
-                            actor: actor,
-                            timestamp: timestamp
-                        )
-                    } else if action == .propagateTitle {
-                        try connection.execute(
-                            """
-                            UPDATE sidecar_decisions
-                            SET title = ?, last_action = 'metadata', updated_at = ?
-                            WHERE asset_id = ?
-                            """,
-                            bindings: [.string(sourceTitle), .string(timestamp), .string(assetID)]
-                        )
-                    } else {
-                        try connection.execute(
-                            """
-                            UPDATE sidecar_decisions
-                            SET keywords_json = ?, last_action = 'metadata', updated_at = ?
-                            WHERE asset_id = ?
-                            """,
-                            bindings: [
-                                .string(try encodeJSON(sourceKeywords)),
-                                .string(timestamp), .string(assetID),
-                            ]
-                        )
-                    }
-                    if afterState == "approved" {
-                        try connection.execute(
-                            """
-                            INSERT INTO asset_delivery_state (asset_id, delivery_state, created_at, updated_at)
-                            VALUES (?, 'needs-upload', ?, ?)
-                            ON CONFLICT(asset_id) DO UPDATE SET
-                              delivery_state = 'needs-upload', updated_at = excluded.updated_at
-                            """,
-                            bindings: [.string(assetID), .string(timestamp), .string(timestamp)]
-                        )
-                    }
-                    let approvedAt: ReviewSQLiteBinding
-                    if afterState == "approved" {
-                        approvedAt = .string(timestamp)
-                    } else if let previousApprovedAt = previousEditorial["approved_at"]?.stringValue {
-                        approvedAt = .string(previousApprovedAt)
-                    } else {
-                        approvedAt = .null
-                    }
-                    let requestedAt: ReviewSQLiteBinding = afterState == "requesting-ai"
-                        ? .string(timestamp)
-                        : .null
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = ?, ai_reasons_json = ?, ai_note = ?,
-                            requested_at = ?, approved_at = ?, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [
-                            .string(afterState), .string(try encodeJSON(previousReasons)),
-                            .string(previousNote), requestedAt, approvedAt,
-                            .string(timestamp), .string(assetID),
-                        ]
-                    )
-                } else {
-                    let decision = try connection.queryOne(
-                        "SELECT title, keywords_json FROM sidecar_decisions WHERE asset_id = ?",
-                        bindings: [.string(assetID)]
-                    ) ?? [:]
-                    let activeProposal = activeProposals[assetID]
-                    let approvedTitle: String
-                    if assetID == cleanAnchor, let explicitTitle {
-                        approvedTitle = explicitTitle
-                    } else if let activeProposal {
-                        approvedTitle = activeProposal["proposed_title"]?.stringValue ?? ""
-                    } else {
-                        approvedTitle = decision["title"]?.stringValue ?? ""
-                    }
-                    let approvedKeywords: JSONValue
-                    if assetID == cleanAnchor, let explicitKeywords {
-                        approvedKeywords = .array(explicitKeywords)
-                    } else if let activeProposal {
-                        approvedKeywords = jsonArray(activeProposal["proposed_keywords_json"])
-                    } else {
-                        approvedKeywords = jsonArray(decision["keywords_json"])
-                    }
-                    let approvedCountry: String?
-                    if assetID == cleanAnchor, let explicitCountry {
-                        approvedCountry = explicitCountry
-                    } else {
-                        let proposed = activeProposal?["proposed_country"]?.stringValue ?? ""
-                        approvedCountry = proposed.isEmpty ? nil : proposed
-                    }
-                    try connection.execute(
-                        """
-                        UPDATE sidecar_decisions
-                        SET metadata_state = 'approved', title = ?, keywords_json = ?,
-                            last_action = 'approve', updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [
-                            .string(approvedTitle), .string(try encodeJSON(approvedKeywords)),
-                            .string(timestamp), .string(assetID),
-                        ]
-                    )
-                    if let approvedCountry {
-                        try setCountry(
-                            connection,
-                            assetID: assetID,
-                            country: approvedCountry,
-                            actor: actor,
-                            timestamp: timestamp
-                        )
-                    }
-                    if let activeProposalID = activeProposal?["proposal_id"]?.stringValue {
-                        try connection.execute(
-                            """
-                            UPDATE asset_ai_proposals
-                            SET status = 'accepted', decided_at = ?
-                            WHERE proposal_id = ?
-                            """,
-                            bindings: [.string(timestamp), .string(activeProposalID)]
-                        )
-                        try connection.execute(
-                            """
-                            UPDATE asset_ai_proposals
-                            SET status = 'superseded', decided_at = ?
-                            WHERE asset_id = ? AND status IN ('ready', 'loaded')
-                              AND proposal_id != ?
-                            """,
-                            bindings: [.string(timestamp), .string(assetID), .string(activeProposalID)]
-                        )
-                    }
-                    try connection.execute(
-                        """
-                        UPDATE asset_editorial_state
-                        SET editorial_state = 'approved', ai_reasons_json = '[]', ai_note = '',
-                            requested_at = NULL, approved_at = ?, updated_at = ?
-                        WHERE asset_id = ?
-                        """,
-                        bindings: [.string(timestamp), .string(timestamp), .string(assetID)]
-                    )
-                    try connection.execute(
-                        """
-                        INSERT INTO asset_delivery_state (asset_id, delivery_state, created_at, updated_at)
-                        VALUES (?, 'needs-upload', ?, ?)
-                        ON CONFLICT(asset_id) DO UPDATE SET
-                          delivery_state = 'needs-upload', updated_at = excluded.updated_at
-                        """,
-                        bindings: [.string(assetID), .string(timestamp), .string(timestamp)]
-                    )
+                if let placement = try mutation.apply(
+                    action, to: assetID, metadata: metadata,
+                    activeProposal: activeProposals[assetID], aiRequest: aiRequest,
+                    anchorAssetID: cleanAnchor
+                ) {
+                    pendingPlacements.append(placement)
                 }
             }
 
@@ -870,9 +555,9 @@ public struct OwnerReviewSQLiteStore: Sendable {
                 bindings: [
                     .string(operationID), .string(fixtureID), .string(action.rawValue),
                     .string(cleanAnchor), .number(shouldPropagate ? 1 : 0),
-                    .string(try encodeJSON(.array(cleanIDs.map { .string($0) }))),
-                    .string(try encodeJSON(.array(beforeSnapshots))),
-                    .string(try encodeJSON(.array(afterSnapshots))),
+                    .string(try encodeReviewJSON(.array(cleanIDs.map { .string($0) }))),
+                    .string(try encodeReviewJSON(.array(beforeSnapshots))),
+                    .string(try encodeReviewJSON(.array(afterSnapshots))),
                     .string(actor), .string(timestamp),
                 ]
             )
@@ -915,6 +600,7 @@ public struct OwnerReviewSQLiteStore: Sendable {
                 throw OwnerReviewSQLiteError.invalid("review operation does not exist")
             }
             let fixtureID = operation["fixture_id"]?.stringValue ?? ""
+            connection.fixtureID = fixtureID
             let action = operation["action"]?.stringValue ?? FixtureReviewAction.hide.rawValue
             let beforeSnapshots = try decodeSnapshotArray(operation["before_json"])
             let afterSnapshots = try decodeSnapshotArray(operation["after_json"])
@@ -1001,14 +687,15 @@ public struct OwnerReviewSQLiteStore: Sendable {
     }
 }
 
-private enum ReviewSQLiteBinding {
+enum ReviewSQLiteBinding {
     case string(String)
     case number(Double)
     case bool(Bool)
     case null
 }
 
-private final class ReviewSQLiteConnection {
+final class ReviewSQLiteConnection {
+    var fixtureID: String?
     private let database: OpaquePointer
 
     init(databaseURL: URL, busyTimeoutMilliseconds: Int32) throws {
@@ -1118,12 +805,17 @@ private final class ReviewSQLiteConnection {
     }
 
     private static let allowedTables: Set<String> = [
+        "fixture_asset_editions",
+        "fixture_edition_versions",
+        "fixture_edition_delivery",
         "sidecar_decisions",
         "asset_editorial_state",
         "asset_delivery_state",
         "fixture_asset_decisions",
         "asset_ai_proposals",
         "country_assignments",
+        "asset_source_versions",
+        "external_edit_asset_locks",
     ]
 
     private func bind(_ values: [ReviewSQLiteBinding], to statement: OpaquePointer) throws {
@@ -1177,7 +869,7 @@ private func binding(_ value: JSONValue) throws -> ReviewSQLiteBinding {
     case let .number(value): .number(value)
     case let .bool(value): .bool(value)
     case .null: .null
-    case .object, .array: .string(try encodeJSON(value))
+    case .object, .array: .string(try encodeReviewJSON(value))
     }
 }
 
@@ -1194,7 +886,7 @@ private func eventID(prefix: String) -> String {
     "\(prefix)-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
 }
 
-private func encodeJSON(_ value: JSONValue) throws -> String {
+func encodeReviewJSON(_ value: JSONValue) throws -> String {
     let data = try JSONEncoder().encode(value)
     guard let string = String(data: data, encoding: .utf8) else {
         throw OwnerReviewSQLiteError.invalid("could not encode Review JSON")
@@ -1430,7 +1122,7 @@ private func locationCountryEvidence(
     return ("", "")
 }
 
-private func setCountry(
+func setReviewCountry(
     _ connection: ReviewSQLiteConnection,
     assetID: String,
     country: String,
@@ -1470,6 +1162,7 @@ private func snapshot(
     _ connection: ReviewSQLiteConnection,
     assetID: String
 ) throws -> JSONValue {
+    if let scoped = try connection.editionSnapshot(assetID) { return scoped }
     let decision = try connection.queryOne(
         "SELECT * FROM sidecar_decisions WHERE asset_id = ?",
         bindings: [.string(assetID)]
@@ -1507,7 +1200,7 @@ private func snapshot(
     ])
 }
 
-private func jsonArray(_ value: JSONValue?) -> JSONValue {
+func reviewJSONArray(_ value: JSONValue?) -> JSONValue {
     guard let text = value?.stringValue,
           let data = text.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
@@ -1522,14 +1215,17 @@ private func effectiveMetadata(
     assetID: String,
     decision: [String: JSONValue]
 ) throws -> (title: String, keywords: JSONValue) {
+    if let edition = try connection.fixtureEdition(assetID) {
+        return (edition["title"]?.stringValue ?? "", reviewJSONArray(edition["keywords_json"]))
+    }
     let asset = try connection.queryOne(
         "SELECT photos_title, photos_keywords_json FROM sidecar_assets WHERE asset_id = ?",
         bindings: [.string(assetID)]
     )
     let title = decision["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let fallbackTitle = asset?["photos_title"]?.stringValue ?? ""
-    let keywords = jsonArray(decision["keywords_json"])
-    let fallbackKeywords = jsonArray(asset?["photos_keywords_json"])
+    let keywords = reviewJSONArray(decision["keywords_json"])
+    let fallbackKeywords = reviewJSONArray(asset?["photos_keywords_json"])
     let hasKeywords = keywords.arrayValue?.isEmpty == false
     return (title.isEmpty ? fallbackTitle : title, hasKeywords ? keywords : fallbackKeywords)
 }
@@ -1547,6 +1243,7 @@ private func propagatedAssetIDs(
     !capturedAt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         return includeAnchor ? [anchorAssetID] : []
     }
+    let scoped = try connection.hasFixtureEditions
     let comparator = includeAnchor ? ">=" : ">"
     let rows = try connection.query(
         """
@@ -1557,8 +1254,9 @@ private func propagatedAssetIDs(
          AND current_decision.fixture_id = ?
          AND current_decision.placement_state = 'picked'
          AND current_decision.eligibility_state = 'active'
-        JOIN asset_editorial_state AS editorial
+        JOIN \(scoped ? "fixture_asset_editions" : "asset_editorial_state") AS editorial
           ON editorial.asset_id = asset.asset_id
+          \(scoped ? "AND editorial.fixture_id=current_decision.fixture_id" : "")
         WHERE (asset.missing_at IS NULL OR asset.missing_at = '')
           AND editorial.editorial_state != 'approved'
           AND NOT EXISTS (
@@ -1587,7 +1285,7 @@ private func reviewState(
         "SELECT * FROM sidecar_decisions WHERE asset_id = ?",
         bindings: [.string(assetID)]
     ) ?? [:]
-    let editorial = try connection.queryOne(
+    let editorial = try connection.fixtureEdition(assetID) ?? connection.queryOne(
         "SELECT * FROM asset_editorial_state WHERE asset_id = ?",
         bindings: [.string(assetID)]
     ) ?? [:]
@@ -1598,24 +1296,26 @@ private func reviewState(
         """,
         bindings: [.string(fixtureID), .string(assetID)]
     ) ?? [:]
-    let delivery = try connection.queryOne(
+    let scopedEdition = try connection.fixtureEdition(assetID)
+    let delivery = try scopedEdition != nil ? connection.queryOne("SELECT * FROM fixture_edition_delivery WHERE fixture_id=? AND asset_id=? AND revision_hash=?", bindings: [.string(fixtureID), .string(assetID), .string(scopedEdition?["approved_revision_hash"]?.stringValue ?? "")]) ?? [:] : connection.queryOne(
         "SELECT * FROM asset_delivery_state WHERE asset_id = ?",
         bindings: [.string(assetID)]
     ) ?? [:]
+    let scopedProposals = try connection.tableColumns("asset_ai_proposals").contains("fixture_id")
     let proposals = try connection.query(
         """
         SELECT * FROM asset_ai_proposals
-        WHERE asset_id = ? AND status IN ('ready', 'loaded')
+        WHERE asset_id = ? \(scopedProposals ? "AND fixture_id = ?" : "") AND status IN ('ready', 'loaded')
         ORDER BY attempt DESC, created_at DESC, proposal_id DESC
         """,
-        bindings: [.string(assetID)]
+        bindings: [.string(assetID)] + (scopedProposals ? [.string(fixtureID)] : [])
     )
     let metadata = try effectiveMetadata(connection, assetID: assetID, decision: decision)
     let proposal = proposals.first
     let proposalStatus = proposal?["status"]?.stringValue ?? ""
     let proposalVision = proposal?["vision"]?.boolValue
         ?? ((proposal?["vision"]?.intValue ?? 0) == 1)
-    let country = try countryContext(connection, assetID: assetID).country
+    let country = try connection.fixtureEdition(assetID)?["country"]?.stringValue ?? countryContext(connection, assetID: assetID).country
     return .object([
         "title": .string(metadata.title),
         "caption": decision["caption"] ?? .string(""),
@@ -1624,7 +1324,8 @@ private func reviewState(
         "color": decision["color"] ?? .string(""),
         "placementState": fixtureDecision["placement_state"] ?? .string("undecided"),
         "editorialState": editorial["editorial_state"] ?? .string("unreviewed"),
-        "aiReasons": jsonArray(editorial["ai_reasons_json"]),
+        "visualAIRequest": .object(reviewWindowObject(editorial["visual_ai_request_json"])),
+        "aiReasons": reviewJSONArray(editorial["ai_reasons_json"]),
         "aiNote": editorial["ai_note"] ?? .string(""),
         "aiAttemptCount": editorial["ai_attempt_count"] ?? .number(0),
         "aiLastError": editorial["ai_last_error"] ?? .string(""),
@@ -1632,7 +1333,7 @@ private func reviewState(
         "proposalContextAvailable": .bool(proposal != nil),
         "proposalId": proposal?["proposal_id"] ?? .string(""),
         "proposedTitle": proposal?["proposed_title"] ?? .string(""),
-        "proposedKeywords": jsonArray(proposal?["proposed_keywords_json"]),
+        "proposedKeywords": reviewJSONArray(proposal?["proposed_keywords_json"]),
         "proposedCountry": proposal?["proposed_country"] ?? .string(""),
         "countryProposalSource": proposal?["country_source"] ?? .string(""),
         "proposalReason": proposal?["reason"] ?? .string(""),
@@ -1641,7 +1342,7 @@ private func reviewState(
         "resolvedModel": proposal?["resolved_model"] ?? proposal?["generator_model"] ?? .string(""),
         "reasoningEffort": proposal?["reasoning_effort"] ?? .string(""),
         "vision": .bool(proposalVision),
-        "modelLadder": jsonArray(proposal?["model_ladder"]),
+        "modelLadder": reviewJSONArray(proposal?["model_ladder"]),
         "deliveryState": delivery["delivery_state"] ?? .string("not-ready"),
         "country": .string(country),
     ])
@@ -1661,9 +1362,10 @@ private func reviewWindowItem(_ row: [String: JSONValue]) -> FixtureReviewItem {
     let assetID = row["asset_id"]?.stringValue ?? ""
     let decisionTitle = row["decision_title"]?.stringValue ?? ""
     let photosTitle = row["photos_title"]?.stringValue ?? ""
-    let decisionKeywords = jsonArray(row["decision_keywords_json"])
-    let photosKeywords = jsonArray(row["photos_keywords_json"])
-    let keywordValue = decisionKeywords.arrayValue?.isEmpty == false
+    let decisionKeywords = reviewJSONArray(row["decision_keywords_json"])
+    let photosKeywords = reviewJSONArray(row["photos_keywords_json"])
+    let scoped = row["fixture_scoped"]?.intValue == 1
+    let keywordValue = scoped || decisionKeywords.arrayValue?.isEmpty == false
         ? decisionKeywords
         : photosKeywords
     let keywords = keywordValue.arrayValue?.compactMap(\.stringValue) ?? []
@@ -1672,16 +1374,16 @@ private func reviewWindowItem(_ row: [String: JSONValue]) -> FixtureReviewItem {
     let proposalVision = row["proposal_vision"]?.boolValue
         ?? ((row["proposal_vision"]?.intValue ?? 0) == 1)
     let raw = reviewWindowObject(row["raw_json"])
-    let aiReasons = jsonArray(row["ai_reasons_json"]).arrayValue?.compactMap(\.stringValue) ?? []
-    let proposedKeywords = jsonArray(row["proposal_keywords_json"]).arrayValue?.compactMap(\.stringValue) ?? []
-    let modelLadder = jsonArray(row["proposal_model_ladder"]).arrayValue?.compactMap(\.stringValue) ?? []
-    let locationKeywords = jsonArray(row["location_keywords_json"]).arrayValue?.compactMap(\.stringValue) ?? []
+    let aiReasons = reviewJSONArray(row["ai_reasons_json"]).arrayValue?.compactMap(\.stringValue) ?? []
+    let proposedKeywords = reviewJSONArray(row["proposal_keywords_json"]).arrayValue?.compactMap(\.stringValue) ?? []
+    let modelLadder = reviewJSONArray(row["proposal_model_ladder"]).arrayValue?.compactMap(\.stringValue) ?? []
+    let locationKeywords = reviewJSONArray(row["location_keywords_json"]).arrayValue?.compactMap(\.stringValue) ?? []
     let photoLibraryIdentifier = reviewWindowPhotoLibraryIdentifier(
         sourceAnchor: row["source_anchor"]?.stringValue ?? "",
         raw: raw,
         assetID: assetID
     )
-    let title = decisionTitle.isEmpty ? photosTitle : decisionTitle
+    let title = scoped ? decisionTitle : (decisionTitle.isEmpty ? photosTitle : decisionTitle)
     let caption = row["decision_caption"]?.stringValue ?? ""
     let filename = row["filename"]?.stringValue ?? ""
     let mediaType = row["media_type"]?.stringValue ?? "photo"
@@ -1705,6 +1407,7 @@ private func reviewWindowItem(_ row: [String: JSONValue]) -> FixtureReviewItem {
     return FixtureReviewItem(
         id: assetID,
         photoLibraryIdentifier: photoLibraryIdentifier,
+        sourceVersionID: row["source_version_id"]?.stringValue ?? "",
         title: title,
         caption: caption,
         keywords: keywords,
@@ -1718,6 +1421,7 @@ private func reviewWindowItem(_ row: [String: JSONValue]) -> FixtureReviewItem {
         color: color,
         placementState: placementState,
         editorialState: editorialState,
+        visualAIRequest: reviewWindowObject(row["visual_ai_request_json"]),
         aiReasons: aiReasons,
         aiNote: aiNote,
         aiAttemptCount: aiAttemptCount,
@@ -1866,7 +1570,7 @@ private func insertEditorialEvent(
         bindings: [
             .string(eventID(prefix: "aee")), .string(assetID), .string(fixtureID),
             .string(action), .string(resolvedBefore), .string(resolvedAfter),
-            .string(try encodeJSON(before)), .string(try encodeJSON(after)),
+            .string(try encodeReviewJSON(before)), .string(try encodeReviewJSON(after)),
             .string(actor), .string(timestamp),
         ]
     )
@@ -1876,6 +1580,7 @@ private func restoreSnapshot(
     _ connection: ReviewSQLiteConnection,
     snapshot: JSONValue
 ) throws {
+    if try connection.restoreEditionSnapshot(snapshot.objectValue ?? [:]) { return }
     let assetID = try snapshotAssetID(snapshot)
     let object = snapshot.objectValue ?? [:]
     guard let decision = object["decision"]?.objectValue,
@@ -1982,4 +1687,19 @@ private func timing(started: Date) -> JSONValue {
     .object(["localTransaction": .object([
         "durationMs": .number(max(0, Date().timeIntervalSince(started) * 1_000)),
     ])])
+}
+
+private func reviewStatusPredicate(_ state: String, uploadedPredicate: String) -> String? {
+    switch state {
+    case "picked":
+        return "(current_decision.placement_state = 'picked' AND editorial.editorial_state != 'approved')"
+    case "approved":
+        return "(current_decision.placement_state = 'picked' AND editorial.editorial_state = 'approved' AND NOT (\(uploadedPredicate)))"
+    case "uploaded":
+        return uploadedPredicate
+    case "hidden":
+        return "current_decision.placement_state = 'hidden'"
+    default:
+        return nil
+    }
 }

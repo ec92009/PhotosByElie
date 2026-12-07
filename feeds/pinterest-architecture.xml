@@ -6,7 +6,25 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-architecture.xml" rel="self" type="application/rss+xml" />
     <description>Fine-art architectural photography prints and downloads — cathedrals, palaces, courtyards, arches, domes, bridges, and historic stonework from Spain, France, Italy, and Portugal.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 04 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 07 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Pisa Marble and Leaning Tower Wall Art</title>
+      <link>https://photos-by-elie.com/photo--img-1197-0132d88761.html</link>
+      <guid isPermaLink="false">pbe-pin-img-1197-0132d88761</guid>
+      <pubDate>Mon, 07 Dec 2026 09:08:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Pisa, selected for marble architecture, tower geometry, and Italian travel atmosphere for wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/img-1197-0132d88761_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/img-1197-0132d88761_1800.jpg" medium="image" type="image/jpeg" width="1350" height="1800" />
+    </item>
+    <item>
+      <title>Belem Lisbon River Stone Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180520-1545-00719-e98749030b.html</link>
+      <guid isPermaLink="false">pbe-pin-20180520-1545-00719-e98749030b</guid>
+      <pubDate>Sat, 05 Dec 2026 09:07:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Belem, Lisbon, selected for pale stone, river atmosphere, formal travel detail, and polished wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180520-1545-00719-e98749030b_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180520-1545-00719-e98749030b_1800.jpg" medium="image" type="image/jpeg" width="1200" height="1800" />
+    </item>
     <item>
       <title>Paris Eiffel Tower Night Wall Art</title>
       <link>https://photos-by-elie.com/photo--20180509-2311-00255-7474968431.html</link>

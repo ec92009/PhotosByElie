@@ -1,0 +1,34 @@
+{
+  "id": "youtube-boulogne-billancourt-albert-kahn-2026-12-08",
+  "source": "YouTube",
+  "public": true,
+  "title": "Boulogne-Billancourt: Albert Kahn Gardens & Bridges",
+  "eyebrow": "France · Photographs",
+  "description": "Just outside Paris in Boulogne-Billancourt, the Musée Albert-Kahn gardens weave together tranquil landscapes from around the world. This twelve-photograph film follows stone-bordered paths, red Japanese wooden bridges, quiet reflective ponds, raked Zen gravel, fern-carpeted Vosges pines, clear winding brooks, and the museum's sunlit curved wooden pergola. Twelve original photographs by Elie Cohen capture the shifting light, water reflections, and peaceful greenery of this hidden Parisian sanctuary. Music: \"French Accordion Acoustic Guitar Paris Waltz\" by Denis-Pavlov-Music via Pixabay",
+  "heroPhotoId": "001-064376887b",
+  "primaryPhotoIds": [
+    "001-064376887b",
+    "001-c34bd58ec1",
+    "001-732280fa65",
+    "001-7b33abc3f1",
+    "001-4c63b37ec1",
+    "001-8ed300ae8a",
+    "001-006c01cf5d",
+    "001-06707d5748",
+    "001-d9c8269c9c",
+    "001-f573babde0",
+    "001-09df1e09f6",
+    "001-0df9ceb543"
+  ],
+  "relatedPhotoIds": [],
+  "video": {
+    "provider": "youtube",
+    "videoId": "KMZLWc_TVCw",
+    "shortId": "HOlkBv8EqEM",
+    "title": "Boulogne-Billancourt: Albert Kahn Gardens & Bridges | Photo Film",
+    "durationSeconds": 40,
+    "visibility": "public",
+    "portraitMp4": "https://download.photos-by-elie.com/assets/campaign-media/native-12b4b533436c4841668248ca25f68ebc.mp4",
+    "musicCredit": "Music: \"French Accordion Acoustic Guitar Paris Waltz\" by Denis-Pavlov-Music via Pixabay"
+  }
+}

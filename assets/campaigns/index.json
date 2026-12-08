@@ -1,9 +1,67 @@
 {
   "format": "photosbyelie-campaign-index",
   "schema_version": 1,
-  "generated_at": "2026-12-06T22:18:37.981Z",
-  "campaign_count": 187,
+  "generated_at": "2026-12-08T11:53:57.664Z",
+  "campaign_count": 188,
   "campaigns": [
+    {
+      "id": "youtube-boulogne-billancourt-albert-kahn-2026-12-08",
+      "source": "YouTube",
+      "title": "Boulogne-Billancourt: Albert Kahn Gardens & Bridges",
+      "description": "Just outside Paris in Boulogne-Billancourt, the Musée Albert-Kahn gardens weave together tranquil landscapes from around the world. This twelve-photograph film follows stone-bordered paths, red Japanese wooden bridges, quiet reflective ponds, raked Zen gravel, fern-carpeted Vosges pines, clear winding brooks, and the museum's sunlit curved wooden pergola. Twelve original photographs by Elie Cohen capture the shifting light, water reflections, and peaceful greenery of this hidden Parisian sanctuary. Music: \"French Accordion Acoustic Guitar Paris Waltz\" by Denis-Pavlov-Music via Pixabay",
+      "date": "2026-12-08",
+      "href": "./campaign.html?c=youtube-boulogne-billancourt-albert-kahn-2026-12-08",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-boulogne-billancourt-albert-kahn-2026-12-08",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/001-064376887b_900.jpg",
+      "imageAlt": "Boulogne Billancourt, Musee Albert Kahn",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/001-064376887b_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-c34bd58ec1_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-732280fa65_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-7b33abc3f1_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-4c63b37ec1_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-8ed300ae8a_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-006c01cf5d_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/001-06707d5748_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "KMZLWc_TVCw",
+        "shortId": "HOlkBv8EqEM",
+        "title": "Boulogne-Billancourt: Albert Kahn Gardens & Bridges | Photo Film",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/KMZLWc_TVCw?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/HOlkBv8EqEM?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=KMZLWc_TVCw",
+        "shortUrl": "https://youtube.com/shorts/HOlkBv8EqEM",
+        "visibility": "public",
+        "portraitMp4": "https://download.photos-by-elie.com/assets/campaign-media/native-12b4b533436c4841668248ca25f68ebc.mp4",
+        "musicCredit": "Music: \"French Accordion Acoustic Guitar Paris Waltz\" by Denis-Pavlov-Music via Pixabay"
+      },
+      "photoIds": [
+        "001-064376887b",
+        "001-c34bd58ec1",
+        "001-732280fa65",
+        "001-7b33abc3f1",
+        "001-4c63b37ec1",
+        "001-8ed300ae8a",
+        "001-006c01cf5d",
+        "001-06707d5748",
+        "001-d9c8269c9c",
+        "001-f573babde0",
+        "001-09df1e09f6",
+        "001-0df9ceb543"
+      ],
+      "compositePhotoIds": [
+        "001-064376887b",
+        "001-c34bd58ec1",
+        "001-732280fa65",
+        "001-7b33abc3f1"
+      ],
+      "primaryPhotoCount": 12,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1796730837494
+    },
     {
       "id": "youtube-barcelona-sagrada-familia-2026-11-25",
       "source": "YouTube",

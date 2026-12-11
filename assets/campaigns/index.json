@@ -1,9 +1,65 @@
 {
   "format": "photosbyelie-campaign-index",
   "schema_version": 1,
-  "generated_at": "2026-12-08T11:53:57.664Z",
-  "campaign_count": 188,
+  "generated_at": "2026-12-11T09:37:00.313Z",
+  "campaign_count": 189,
   "campaigns": [
+    {
+      "id": "youtube-lisbon-jeronimos-monastery-2026-12-11",
+      "source": "YouTube",
+      "title": "Lisbon: Jerónimos Monastery, Cloisters & Heritage",
+      "description": "In Lisbon, sunlit limestone cloisters and gilded historic interiors reflect centuries of Portuguese artistry and maritime heritage. This ten-photograph film moves from the carved Manueline pinnacles and sculpted stone arches of Jerónimos Monastery to patterned Portuguese cobblestone courtyards, coffered triumphal vaults, soaring Gothic rib ceilings, a gilded Baroque altar, a chandelier-lit palace hall, and serene two-story cloister gardens. Ten original photographs by Elie Cohen capture Lisbon's warm light and architectural grandeur. Music: \"Lisbon Coastal Soul\" by u_98673jp944 via Pixabay",
+      "date": "2026-12-11",
+      "href": "./campaign.html?c=youtube-lisbon-jeronimos-monastery-2026-12-11",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-lisbon-jeronimos-monastery-2026-12-11",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/520174cf-b53e-46ef-a794-ed4063c6ae86-001-aut2tyfvmjzpskznbka46qu2fwss-c4f42ce773_900.jpg",
+      "imageAlt": "Lisbon, Portugal Ornate Stone Facade Against Blue Sky",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/520174cf-b53e-46ef-a794-ed4063c6ae86-001-aut2tyfvmjzpskznbka46qu2fwss-c4f42ce773_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/2080a1fa-f2db-4d7d-8020-cffd895551d6-001-aqc4diwv9wghonrd6fjhp3gpwhgv-5b1ad6a6d3_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/nsl-563f9a1c09_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/18bc8c5c-fa34-44ac-9dc5-b100b3d7b7a0-001-abshfvbi8ngu9jgp9tl0qjmrqsks-b88a4dfa60_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/342cd2e5-a2b8-4c7c-a40f-23993a18eaa6-001-at9s-zterd2kmukv5chbggcyk9so-a956d4bc26_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/36a26534-a0aa-421a-a108-85731f065eaf-001-avs6xz8ctu1ra4tvcgum7hxpdf2m-1556df8dd5_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/05530e41-4dc9-4cb9-b757-ec9748e0e7a3-001-atfpju4djdzkfujrb8fgvxc6wiog-d76eca8e97_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/4ffe96bd-0647-4a30-a2c3-cbeb50c60fc0-001-ayehuztk3pyqvatp2-csogryqjkl-6083de00ef_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "Mw0YOdC7RUM",
+        "shortId": "eHLLIqJSMUY",
+        "title": "Lisbon: Jerónimos Monastery, Cloisters & Heritage | Photo Film",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/Mw0YOdC7RUM?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/eHLLIqJSMUY?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=Mw0YOdC7RUM",
+        "shortUrl": "https://youtube.com/shorts/eHLLIqJSMUY",
+        "visibility": "public",
+        "portraitMp4": "https://download.photos-by-elie.com/assets/campaign-media/native-e279829f2fa5655eedb8ff4a8935b53c.mp4",
+        "musicCredit": "Music: \"Lisbon Coastal Soul\" by u_98673jp944 via Pixabay"
+      },
+      "photoIds": [
+        "520174cf-b53e-46ef-a794-ed4063c6ae86-001-aut2tyfvmjzpskznbka46qu2fwss-c4f42ce773",
+        "2080a1fa-f2db-4d7d-8020-cffd895551d6-001-aqc4diwv9wghonrd6fjhp3gpwhgv-5b1ad6a6d3",
+        "nsl-563f9a1c09",
+        "18bc8c5c-fa34-44ac-9dc5-b100b3d7b7a0-001-abshfvbi8ngu9jgp9tl0qjmrqsks-b88a4dfa60",
+        "342cd2e5-a2b8-4c7c-a40f-23993a18eaa6-001-at9s-zterd2kmukv5chbggcyk9so-a956d4bc26",
+        "36a26534-a0aa-421a-a108-85731f065eaf-001-avs6xz8ctu1ra4tvcgum7hxpdf2m-1556df8dd5",
+        "05530e41-4dc9-4cb9-b757-ec9748e0e7a3-001-atfpju4djdzkfujrb8fgvxc6wiog-d76eca8e97",
+        "4ffe96bd-0647-4a30-a2c3-cbeb50c60fc0-001-ayehuztk3pyqvatp2-csogryqjkl-6083de00ef",
+        "4ab9a6e8-8a15-4c77-9a57-44f857f02828-001-aahx91ys4uxeqawzs8jb0dkuhcaw-5da90bf943",
+        "qf-d607cc3e04"
+      ],
+      "compositePhotoIds": [
+        "520174cf-b53e-46ef-a794-ed4063c6ae86-001-aut2tyfvmjzpskznbka46qu2fwss-c4f42ce773",
+        "2080a1fa-f2db-4d7d-8020-cffd895551d6-001-aqc4diwv9wghonrd6fjhp3gpwhgv-5b1ad6a6d3",
+        "nsl-563f9a1c09",
+        "18bc8c5c-fa34-44ac-9dc5-b100b3d7b7a0-001-abshfvbi8ngu9jgp9tl0qjmrqsks-b88a4dfa60"
+      ],
+      "primaryPhotoCount": 10,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1796981819462
+    },
     {
       "id": "youtube-boulogne-billancourt-albert-kahn-2026-12-08",
       "source": "YouTube",

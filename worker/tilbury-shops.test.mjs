@@ -19,18 +19,18 @@ const post = (route, body, headers = {}) => new Request(BACKEND + route, {
 /** Real Stripe SDK, synthetic fetch transport and isolated namespaced KV/R2. */
 function fixture(t, overrides = {}) {
   const products = Object.fromEntries(Object.keys(OFFERS).map((sku) => [sku, {
-    product: "prod_synthetic", price: "price_099", amount: 99,
-    standard_price: "price_standard", previous_prices: [{ price: "price_free", amount: 0 }],
+    product: "prod_synthetic", price: "price_1599", amount: 1599,
+    standard_price: "price_standard", previous_prices: [{ price: "price_099", amount: 99 }, { price: "price_free", amount: 0 }],
   }]));
   const rows = new Map([["tilbury:configuration", JSON.stringify({ products, current_offer: { active: true }, webhook: "synthetic" })]]);
   const writes = [], requests = [], reads = [];
   const session = {
-    id: SESSION, status: "complete", payment_status: "paid", currency: "usd", amount_subtotal: 99, amount_total: 99,
+    id: SESSION, status: "complete", payment_status: "paid", currency: "usd", amount_subtotal: 1599, amount_total: 1599,
     created: Math.floor(Date.now() / 1000), metadata: { tilbury: "v1", sku: "easier-week", order_id: "tilbury-synthetic" },
     payment_intent: { latest_charge: { refunded: false, amount_refunded: 0, disputed: false } },
     ...overrides,
   };
-  const line = { quantity: 1, price: { id: "price_099", product: "prod_synthetic" } };
+  const line = { quantity: 1, price: { id: "price_1599", product: "prod_synthetic" } };
   const env = {
     STRIPE_SECRET_KEY: "sk_test_synthetic_offline", STRIPE_WEBHOOK_SECRET: "whsec_synthetic_offline",
     ORDERS_KV: {
@@ -93,7 +93,7 @@ test("actual Worker entrypoint intercepts Tilbury and delegates unchanged PBE re
   assert.equal(delegated[0].env, f.env);
   const catalog = await worker.fetch(new Request(BACKEND + "/tilbury/catalog"));
   assert.equal(catalog.status, 200);
-  assert.equal((await catalog.json()).products["easier-week"].amount, 99);
+  assert.equal((await catalog.json()).products["easier-week"].amount, 1599);
   assert.equal(delegated.length, 1);
   assert.deepEqual(f.requests, []);
   assert.deepEqual(f.writes, []);
@@ -101,34 +101,37 @@ test("actual Worker entrypoint intercepts Tilbury and delegates unchanged PBE re
 
 test("Tilbury checkout and provisioning reject missing authority/consent without provider mutations", async (t) => {
   const f = fixture(t);
-  const valid = { sku: "easier-week", digitalConsent: true, termsConsent: true, email: "buyer@example.test" };
+  const valid = { sku: "easier-week", offer: "usd-1599", digitalConsent: true, termsConsent: true, email: "buyer@example.test" };
   const headers = { origin: SITE, "idempotency-key": ATTEMPT };
   for (const [body, requestHeaders, expected] of [
+    [{ ...valid, offer: undefined }, headers, 409], [{ ...valid, offer: "usd-099" }, headers, 409],
     [valid, { ...headers, origin: "https://photos-by-elie.com" }, 403],
     [{ ...valid, sku: "unknown" }, headers, 400], [{ ...valid, digitalConsent: false }, headers, 400],
     [{ ...valid, termsConsent: false }, headers, 400], [{ ...valid, email: "invalid" }, headers, 400],
     [valid, { ...headers, "idempotency-key": "short" }, 400],
   ]) assert.equal((await handleTilbury(post("/tilbury/checkout", body, requestHeaders), f.env)).status, expected);
-  for (const route of ["/tilbury/setup", "/tilbury/setup-tech-proof", "/tilbury/price-099"]) {
+  for (const route of ["/tilbury/setup", "/tilbury/setup-tech-proof", "/tilbury/price-1599"]) {
     assert.equal((await handleTilbury(post(route, {}), f.env)).status, 401);
   }
   assert.deepEqual(f.requests, []);
   assert.deepEqual(f.writes, []);
 });
 
-test("Tilbury checkout keeps server-selected 99-cent price, consent and namespace idempotency", async (t) => {
+test("Tilbury checkout keeps server-selected US$15.99 price, consent and namespace idempotency", async (t) => {
   const f = fixture(t);
   const request = () => post("/tilbury/checkout", {
-    sku: "easier-week", digitalConsent: true, termsConsent: true, email: "buyer@example.test",
+    sku: "easier-week", offer: "usd-1599", digitalConsent: true, termsConsent: true, email: "buyer@example.test",
     amount: 1, price: "caller-price", letterOptIn: false,
   }, { origin: SITE, "idempotency-key": ATTEMPT });
   for (let replay = 0; replay < 2; replay++) assert.equal((await handleTilbury(request(), f.env)).status, 200);
   for (const { options } of f.requests) {
     const params = new URLSearchParams(options.body);
-    assert.equal(params.get("line_items[0][price]"), "price_099");
+    assert.equal(params.get("line_items[0][price]"), "price_1599");
     assert.equal(params.get("metadata[letter_opt_in]"), "no");
-    assert.equal(params.get("metadata[offer]"), "usd-099");
-    assert.equal(new Headers(options.headers).get("idempotency-key"), `tilbury-usd099-checkout-easier-week-${ATTEMPT}`);
+    assert.equal(params.get("metadata[offer]"), "usd-1599");
+    assert.equal(new Headers(options.headers).get("idempotency-key"), `tilbury-usd1599-checkout-easier-week-${ATTEMPT}`);
+    assert.match(params.get("custom_text[submit][message]"), /US\$15\.99/);
+    assert.equal(params.get("mode"), "payment");
     assert.equal(params.get("amount"), null);
   }
   assert.ok(f.writes.every(({ key }) => key === `tilbury:order:${SESSION}`));
@@ -178,7 +181,7 @@ test("Tilbury missing configuration fails closed without disrupting PBE fallthro
 });
 
 test("Tilbury paid, historical free and standard-price downloads retain isolated entitlements", async (t) => {
-  for (const [price, amount] of [["price_099", 99], ["price_free", 0], ["price_standard", 1500]]) {
+  for (const [price, amount] of [["price_1599", 1599], ["price_099", 99], ["price_free", 0], ["price_standard", 1500]]) {
     await t.test(price, async (t) => {
       const f = fixture(t, { amount_subtotal: amount, amount_total: amount,
         ...(amount === 0 ? { payment_intent: null, payment_status: "no_payment_required" } : {}) });
@@ -235,9 +238,9 @@ for (const [sku, [host, page, standardAmount]] of Object.entries(OFFERS)) {
     const f = fixture(t, { metadata: { tilbury: "v1", sku, order_id: "tilbury-synthetic" } });
     const catalog = await (await handleTilbury(new Request(BACKEND + "/tilbury/catalog"), f.env)).json();
     assert.deepEqual(Object.keys(catalog.products), Object.keys(OFFERS));
-    assert.deepEqual(catalog.products[sku], { name: catalog.products[sku].name, host, page, amount: 99, standard_amount: standardAmount });
+    assert.deepEqual(catalog.products[sku], { name: catalog.products[sku].name, host, page, amount: 1599, standard_amount: standardAmount });
     const response = await handleTilbury(post("/tilbury/checkout", {
-      sku, digitalConsent: true, termsConsent: true, email: "buyer@example.test",
+      sku, offer: "usd-1599", digitalConsent: true, termsConsent: true, email: "buyer@example.test",
       attribution: { version: "v1", platform: "youtube", scope: "synthetic" },
     }, { origin: SITE, "idempotency-key": ATTEMPT }), f.env);
     assert.equal(response.status, 200);

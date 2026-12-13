@@ -42,7 +42,7 @@ function fixture(t) {
     if (url.pathname.startsWith("/v1/products/")) {
       const id = url.pathname.split("/").at(-1);
       if (options.method === "POST") state.onUpdate?.();
-      return Response.json({ id });
+      return Response.json({ id, active: true, default_price: params.get("default_price") });
     }
     if (url.pathname === "/v1/prices" && options.method === "GET") return Response.json({ data: state.price ? [state.price] : [] });
     if (url.pathname === "/v1/prices" && options.method === "POST") {
@@ -88,16 +88,16 @@ test("Alex setup provisions the exact seven-lesson one-time offer and replays wi
     const response = await handleTilbury(request(), env);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ready: true, sku: "tech-proof", product: "tilbury_tech_proof_v1",
-      price: "price_synthetic_alex", amount: 99, currency: "usd", recurring: false,
+      price: "price_synthetic_alex", amount: 1599, currency: "usd", recurring: false,
       zip_bytes: ZIP.byteLength, sha256: APPROVED_SHA, webhook: prior.webhook });
   }
   for (const [sku, entry] of Object.entries(prior.products)) assert.deepEqual(state.config.products[sku], entry);
   assert.equal(state.config.webhook, prior.webhook); assert.deepEqual(state.config.current_offer, prior.current_offer);
   assert.equal(state.requests.filter((row) => row.url.pathname === "/v1/prices" && row.method === "POST").length, 1);
   const price = state.requests.find((row) => row.url.pathname === "/v1/prices" && row.method === "POST");
-  assert.equal(price.params.get("unit_amount"), "99"); assert.equal(price.params.get("currency"), "usd");
+  assert.equal(price.params.get("unit_amount"), "1599"); assert.equal(price.params.get("currency"), "usd");
   assert.equal(price.params.has("recurring[interval]"), false);
-  assert.equal(price.headers.get("idempotency-key"), "tilbury-usd-099-tech-proof-v1");
+  assert.equal(price.headers.get("idempotency-key"), "tilbury-usd-1599-tech-proof-v1");
   const updates = state.requests.filter((row) => row.url.pathname === "/v1/products/tilbury_tech_proof_v1" && row.method === "POST");
   assert.equal(updates.length, 2);
   assert.match(updates[0].params.get("description"), /eight-page seven-lesson field guide, seven-page workbook, offline calculator and two CSV checklists/);
@@ -117,7 +117,7 @@ for (const [label, change] of [
   ["concurrent Alex config", (s) => { s.onUpdate = () => { s.config.products["tech-proof"] = { product: "other" }; }; }],
 ]) test(`Alex setup retains its provisioning fence: ${label}`, async (t) => {
   const { env, state } = fixture(t); allowSyntheticZip(t);
-  state.price = { id: "price_synthetic_alex", active: true, currency: "usd", unit_amount: 99, product: "tilbury_tech_proof_v1" };
+  state.price = { id: "price_synthetic_alex", active: true, currency: "usd", unit_amount: 1599, product: "tilbury_tech_proof_v1" };
   change(state);
   const response = await handleTilbury(request(), env);
   assert.equal(response.status, label === "unready shop" ? 409 : 502);
@@ -141,13 +141,13 @@ test("fixed-price activation covers every live offer and retains historical enti
     const url = new URL(address);
     if (url.pathname === "/v1/prices" && options.method === "GET") {
       const lookup = url.searchParams.get("lookup_keys[0]");
-      return Response.json({ data: [{ id: `price_new_${lookup}`, product: lookup.replace(/_usd_099_v1$/, ""),
-        unit_amount: 99, currency: "usd", active: true }] });
+      return Response.json({ data: [{ id: `price_new_${lookup}`, product: lookup.replace(/_usd_1599_v1$/, ""),
+        unit_amount: 1599, currency: "usd", active: true }] });
     }
     if (url.pathname === "/v1/checkout/sessions") return Response.json({ data: [
       { id: "cs_alex_old", metadata: { tilbury: "v1", sku: "tech-proof", offer: "free" } },
       { id: "cs_pbe", metadata: { order_id: "pbe-synthetic" } },
-      { id: "cs_alex_current", metadata: { tilbury: "v1", sku: "tech-proof", offer: "usd-099" } },
+      { id: "cs_alex_current", metadata: { tilbury: "v1", sku: "tech-proof", offer: "usd-1599" } },
     ], has_more: false });
     if (url.pathname.endsWith("/expire")) {
       assert.equal(url.pathname, "/v1/checkout/sessions/cs_alex_old/expire");
@@ -155,10 +155,10 @@ test("fixed-price activation covers every live offer and retains historical enti
     }
     return firstFetch(address, options);
   });
-  const response = await handleTilbury(request("/tilbury/price-099", null), env);
+  const response = await handleTilbury(request("/tilbury/price-1599", null), env);
   assert.equal(response.status, 200); assert.equal((await response.json()).expired_old_checkouts, 1);
   for (const sku of SKUS) {
-    assert.equal(state.config.products[sku].amount, 99);
+    assert.equal(state.config.products[sku].amount, 1599);
     assert.deepEqual(state.config.products[sku].previous_prices, [{ price: prior[sku].price, amount: prior[sku].amount }]);
   }
   assert.equal(state.config.intro_offer.active, false); assert.equal(state.config.current_offer.active, true);
@@ -180,8 +180,8 @@ test("initial setup retains four product checks, dedicated webhook events and du
     assert.equal(url.origin, "https://api.stripe.com"); provider.push({ url, params, method: options.method });
     if (url.pathname.startsWith("/v1/products/")) return Response.json({ id: url.pathname.split("/").at(-1) });
     if (url.pathname === "/v1/prices") {
-      const product = url.searchParams.get("lookup_keys[0]").replace(/_usd$/, "");
-      return Response.json({ data: [{ id: `price_${product}`, product, unit_amount: 99, currency: "usd" }] });
+      const product = url.searchParams.get("lookup_keys[0]").replace(/_usd_1599_v1$/, "");
+      return Response.json({ data: [{ id: `price_${product}`, product, unit_amount: 1599, currency: "usd", active: true }] });
     }
     if (url.pathname === "/v1/webhook_endpoints" && options.method === "GET") return Response.json({ data: [] });
     if (url.pathname === "/v1/webhook_endpoints" && options.method === "POST") {

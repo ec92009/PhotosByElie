@@ -3,11 +3,14 @@ import Stripe from 'stripe';
 const SITE='https://web-by-elie.com';
 const BACKEND='https://photosbyelie-checkout-mock.ec92009.workers.dev';
 const TTL=30*86400;
+const KIT_AMOUNT=1599;
+const OFFER='usd-1599';
+const TERMS='2026-12-13-usd1599';
 const CATALOG={
- 'easier-week':{name:'The Easier Week Kit',host:'June Rowan',page:'june.rowan',amount:99,standard_amount:1500},
- 'before-you-spend':{name:'Before You Spend Kit',host:'Nora Vela',page:'nora.vela',amount:99,standard_amount:1900},
- 'tech-proof':{name:'The Tech Proof Kit',host:'Alex Ward',page:'alex.ward',amount:99,standard_amount:99},
- 'say-it-clearly':{name:'Say It Clearly',host:'Elena Brooks',page:'elena.brooks',amount:99,standard_amount:1500},
+ 'easier-week':{name:'The Easier Week Kit',host:'June Rowan',page:'june.rowan',amount:KIT_AMOUNT,standard_amount:1500},
+ 'before-you-spend':{name:'Before You Spend Kit',host:'Nora Vela',page:'nora.vela',amount:KIT_AMOUNT,standard_amount:1900},
+ 'tech-proof':{name:'The Tech Proof Kit',host:'Alex Ward',page:'alex.ward',amount:KIT_AMOUNT,standard_amount:99},
+ 'say-it-clearly':{name:'Say It Clearly',host:'Elena Brooks',page:'elena.brooks',amount:KIT_AMOUNT,standard_amount:1500},
 };
 const cors={'access-control-allow-origin':SITE,'access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'content-type,idempotency-key','vary':'Origin'};
 const headers={...cors,'cache-control':'private, no-store','cdn-cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'};
@@ -33,10 +36,8 @@ async function setup(request,env,stripe){
   if(!await env.PRIVATE_MEDIA.head('tilbury/products/'+sku+'.zip'))return json({error:'Product file is missing: '+sku},409);
   const id='tilbury_'+sku.replaceAll('-','_')+'_v1';
   let product;try{product=await stripe.products.retrieve(id)}catch(e){if(e.code!=='resource_missing')throw e;product=await stripe.products.create({id,name:p.name,description:p.host+' digital kit from Web By Elie. One-time purchase; personal use.',metadata:{tilbury:'v1',sku}}, {idempotencyKey:'tilbury-product-'+sku+'-v1'})}
-  let price=(await stripe.prices.list({lookup_keys:[id+'_usd'],active:true,limit:1})).data[0];
-  if(!price)price=await stripe.prices.create({product:product.id,currency:'usd',unit_amount:p.amount,tax_behavior:'exclusive',lookup_key:id+'_usd',metadata:{tilbury:'v1',sku}},{idempotencyKey:'tilbury-price-'+sku+'-v1'});
-  if(price.unit_amount!==p.amount||price.currency!=='usd')throw new Error('Unexpected existing Tilbury price');
-  config.products[sku]={product:product.id,price:price.id};
+  const price=await kitPrice(stripe,sku,product.id);
+  config.products[sku]={product:product.id,price:price.id,amount:KIT_AMOUNT};
   await save(env,'tilbury:configuration',config);
  }
  // Keep durable configuration longer than order records.
@@ -52,41 +53,57 @@ async function setup(request,env,stripe){
  try{config.automatic_tax=(await stripe.tax.registrations.list({status:'active',limit:1})).data.length>0;config.tax_registration_status=config.automatic_tax?'active':'none_found'}catch{config.automatic_tax=false;config.tax_registration_status='unavailable'}
  const account=await stripe.accounts.retrieve();config.merchant={id:account.id,name:account.business_profile?.name||account.settings?.dashboard?.display_name||'Photos By Elie',charges_enabled:account.charges_enabled};
  if(!account.charges_enabled)throw new Error('Stripe charges are not enabled');
+ config.current_offer={active:true,amount:KIT_AMOUNT,currency:'usd',version:TERMS};
  config.setup_locked=true;
  await env.ORDERS_KV.put('tilbury:configuration',JSON.stringify(config));
  return json({ready:true,products:config.products,webhook:config.webhook,automatic_tax:config.automatic_tax,tax_registration_status:config.tax_registration_status,merchant:config.merchant});
 }
 
-/** Activate the fixed 99-cent price while retaining completed historical orders. */
-async function activatePrice099(request,env,stripe){
+/* Reuse one immutable Stripe Price per kit. Never accept a client-supplied amount. */
+async function kitPrice(stripe,sku,product){
+ const lookup=product+'_usd_1599_v1';
+ let price=(await stripe.prices.list({lookup_keys:[lookup],active:true,limit:1})).data[0];
+ if(!price)price=await stripe.prices.create({product,currency:'usd',unit_amount:KIT_AMOUNT,tax_behavior:'exclusive',lookup_key:lookup,metadata:{tilbury:'v1',sku,offer:OFFER}},{idempotencyKey:'tilbury-'+OFFER+'-'+sku+'-v1'});
+ if(!price.id||!price.active||price.unit_amount!==KIT_AMOUNT||price.currency!=='usd'||price.product!==product||price.recurring)throw new Error('Unexpected kit price');
+ return price;
+}
+
+/** Stage all four one-time prices before changing defaults. Retain every prior entitlement. */
+async function activatePrice1599(request,env,stripe){
  if(!owner(request,env))return json({error:'Unauthorized'},401);
  const config=await read(env,'tilbury:configuration');
  if(!config?.setup_locked)return json({error:'Initial setup is incomplete'},409);
- for(const [sku,p] of Object.entries(CATALOG)){
+ const before=JSON.stringify(config);
+ for(const sku of Object.keys(CATALOG)){
   const entry=config.products[sku];
-  if(!entry?.product||p.amount!==99)throw new Error('Unexpected product configuration');
-  const lookup=entry.product+'_usd_099_v1';
-  let price=(await stripe.prices.list({lookup_keys:[lookup],active:true,limit:1})).data[0];
-  if(!price)price=await stripe.prices.create({product:entry.product,currency:'usd',unit_amount:99,tax_behavior:'exclusive',lookup_key:lookup,metadata:{tilbury:'v1',sku,offer:'usd-099'}},{idempotencyKey:'tilbury-usd-099-'+sku+'-v1'});
-  if(price.unit_amount!==99||price.currency!=='usd'||price.product!==entry.product||price.recurring)throw new Error('Unexpected 99-cent price');
+  if(entry?.product!=='tilbury_'+sku.replaceAll('-','_')+'_v1'||!entry.price)throw new Error('Unexpected product configuration');
+ }
+ for(const sku of Object.keys(CATALOG)){
+  const entry=config.products[sku];
+  const price=await kitPrice(stripe,sku,entry.product);
   entry.previous_prices=entry.previous_prices||[];
   if(entry.price!==price.id&&!entry.previous_prices.some(v=>v.price===entry.price))entry.previous_prices.push({price:entry.price,amount:entry.amount??0});
-  entry.price=price.id;entry.amount=99;
-  await stripe.products.update(entry.product,{default_price:price.id});
+  entry.price=price.id;entry.amount=KIT_AMOUNT;
  }
+ for(const sku of Object.keys(CATALOG)){
+  const entry=config.products[sku];
+  const product=await stripe.products.update(entry.product,{default_price:entry.price});
+  if(product.id!==entry.product||product.default_price!==entry.price||!product.active)throw new Error('Kit default price not verified');
+ }
+ if(JSON.stringify(await read(env,'tilbury:configuration'))!==before)throw new Error('Shop configuration changed');
  // Save the complete catalog together; old completed purchases keep their entitlements.
  config.intro_offer={...config.intro_offer,active:false,ended_at:config.intro_offer?.ended_at||new Date().toISOString()};
- config.current_offer={active:true,amount:99,currency:'usd',version:'2026-10-18-usd099'};
+ config.current_offer={active:true,amount:KIT_AMOUNT,currency:'usd',version:TERMS};
  await env.ORDERS_KV.put('tilbury:configuration',JSON.stringify(config));
  let after,expired=0;
  do{
   const page=await stripe.checkout.sessions.list({status:'open',limit:100,...(after?{starting_after:after}:{})});
-  for(const session of page.data)if(session.metadata?.tilbury==='v1'&&CATALOG[session.metadata.sku]&&session.metadata.offer!=='usd-099'){
+  for(const session of page.data)if(session.metadata?.tilbury==='v1'&&Object.hasOwn(CATALOG,session.metadata.sku)&&session.metadata.offer!==OFFER){
    try{await stripe.checkout.sessions.expire(session.id);expired++}catch(e){if(e.code!=='checkout_session_not_open')throw e}
   }
   after=page.has_more?page.data.at(-1)?.id:undefined;
  }while(after);
- return json({active:true,amount:99,currency:'usd',products:config.products,expired_old_checkouts:expired});
+ return json({active:true,amount:KIT_AMOUNT,currency:'usd',products:config.products,expired_old_checkouts:expired});
 }
 
 /** Provision only the approved Alex ZIP and fixed one-time price; retain all existing shops. */
@@ -102,26 +119,24 @@ async function setupTechProof(request,env,stripe){
  if(sha!=='6140174d891acd121113dd5bf4fa7769c319c3f63e80ea7bac9df5e89a2ea433')return json({error:'The file does not match the approved product'},400);
  const config=await read(env,'tilbury:configuration');
  if(!config?.setup_locked||!config.webhook||!config.current_offer?.active)return json({error:'Existing shop setup must be ready'},409);
- const sku='tech-proof',id='tilbury_tech_proof_v1',lookup=id+'_usd_099_v1';
+ const sku='tech-proof',id='tilbury_tech_proof_v1';
  await env.PRIVATE_MEDIA.put('tilbury/products/tech-proof.zip',bytes,{httpMetadata:{contentType:'application/zip'},customMetadata:{sha256:sha}});
  const file=await env.PRIVATE_MEDIA.head('tilbury/products/tech-proof.zip');
  if(file?.size!==bytes.byteLength||file.customMetadata?.sha256!==sha)throw new Error('Product storage verification failed');
  let product;
  try{product=await stripe.products.retrieve(id);}catch(e){if(e.code!=='resource_missing')throw e;product=await stripe.products.create({id,name:'The Tech Proof Kit',description:'Alex Ward digital kit: seven-lesson field guide, seven-page workbook, offline calculator and editable checklists. One-time purchase; personal or internal use.',metadata:{tilbury:'v1',sku}},{idempotencyKey:'tilbury-product-tech-proof-v1'});}
  if(product.deleted||product.id!==id)throw new Error('Unexpected Alex product');
- let price=(await stripe.prices.list({lookup_keys:[lookup],active:true,limit:1})).data[0];
- if(!price)price=await stripe.prices.create({product:id,currency:'usd',unit_amount:99,tax_behavior:'exclusive',lookup_key:lookup,metadata:{tilbury:'v1',sku,offer:'usd-099'}},{idempotencyKey:'tilbury-usd-099-tech-proof-v1'});
- if(!price.active||price.currency!=='usd'||price.unit_amount!==99||price.product!==id||price.recurring)throw new Error('Unexpected Alex price');
+ const price=await kitPrice(stripe,sku,id);
  const prior=config.products[sku];
- if(prior&&(prior.product!==id||prior.price!==price.id||prior.amount!==99))throw new Error('Existing Alex configuration differs');
+ if(prior&&(prior.product!==id||prior.price!==price.id||prior.amount!==KIT_AMOUNT))throw new Error('Existing Alex configuration differs');
  await stripe.products.update(id,{default_price:price.id,description:'Alex Ward digital kit: eight-page seven-lesson field guide, seven-page workbook, offline calculator and two CSV checklists. One-time purchase; personal or internal use.'});
  const latest=await read(env,'tilbury:configuration');
  if(!latest?.setup_locked||latest.webhook!==config.webhook)throw new Error('Shop configuration changed; retry provisioning');
  const current=latest.products[sku];
- if(current&&(current.product!==id||current.price!==price.id||current.amount!==99))throw new Error('Alex configuration changed');
- latest.products[sku]={product:id,price:price.id,amount:99};
+ if(current&&(current.product!==id||current.price!==price.id||current.amount!==KIT_AMOUNT))throw new Error('Alex configuration changed');
+ latest.products[sku]={...current,product:id,price:price.id,amount:KIT_AMOUNT};
  await env.ORDERS_KV.put('tilbury:configuration',JSON.stringify(latest));
- return json({ready:true,sku,product:id,price:price.id,amount:99,currency:'usd',recurring:false,zip_bytes:file.size,sha256:sha,webhook:config.webhook});
+ return json({ready:true,sku,product:id,price:price.id,amount:KIT_AMOUNT,currency:'usd',recurring:false,zip_bytes:file.size,sha256:sha,webhook:config.webhook});
 }
 
 /** Start a server-priced Checkout Session; the request cannot choose an amount. */
@@ -129,22 +144,23 @@ async function checkout(request,env,stripe){
  if(request.headers.get('origin')!==SITE)return json({error:'Open checkout from the product page.'},403);
  if(Number(request.headers.get('content-length'))>2048)return json({error:'Request too large'},413);
  const body=await request.json();const p=CATALOG[body.sku];
- if(!p||body.digitalConsent!==true||body.termsConsent!==true)return json({error:'Choose a product and accept the purchase terms.'},400);
+ if(!Object.hasOwn(CATALOG,body.sku)||!p||body.digitalConsent!==true||body.termsConsent!==true)return json({error:'Choose a product and accept the purchase terms.'},400);
  const email=typeof body.email==='string'?body.email.trim():'';
  if(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:'Enter a valid email address for your kit.'},400);
  const attempt=request.headers.get('idempotency-key')||'';
  if(!/^[a-zA-Z0-9-]{20,80}$/.test(attempt))return json({error:'Invalid checkout request'},400);
  const config=await read(env,'tilbury:configuration');
  if(!config?.products[body.sku]?.price||config.products[body.sku].amount!==p.amount||!config.current_offer?.active)return json({error:'The shop is being updated. Please try again shortly.'},503);
+ if(body.offer!==OFFER)return json({error:'The price has changed. Reload the shop and review the current price before continuing.'},409);
  const orderId='tilbury-'+attempt;
- const metadata={tilbury:'v1',sku:body.sku,order_id:orderId,terms_version:'2026-10-18-usd099',digital_delivery_consent:'yes',offer:'usd-099',letter_opt_in:body.letterOptIn===true?'yes':'no',letter_consent_version:'2026-10-16-v1'};
+ const metadata={tilbury:'v1',sku:body.sku,order_id:orderId,terms_version:TERMS,digital_delivery_consent:'yes',offer:OFFER,letter_opt_in:body.letterOptIn===true?'yes':'no',letter_consent_version:'2026-10-16-v1'};
  const session=await stripe.checkout.sessions.create({mode:'payment',customer_email:email,line_items:[{price:config.products[body.sku].price,quantity:1}],
   success_url:SITE+'/creators.order?session_id={CHECKOUT_SESSION_ID}',cancel_url:SITE+'/'+p.page+'#shop',
   metadata,client_reference_id:orderId,automatic_tax:{enabled:config.automatic_tax===true},
   consent_collection:{terms_of_service:'required'},
-  custom_text:{terms_of_service_acceptance:{message:'I agree to the [Web By Elie digital product terms]('+SITE+'/creators.terms).'},submit:{message:'One-time US$0.99 digital kit from Web By Elie. No subscription or automatic renewal.'}},
+  custom_text:{terms_of_service_acceptance:{message:'I agree to the [Web By Elie digital product terms]('+SITE+'/creators.terms).'},submit:{message:'One-time US$15.99 digital kit from Web By Elie. No subscription or automatic renewal.'}},
   integration_identifier:'tilbury_shop_rkmvpsaj',expires_at:Math.floor(Date.now()/1000)+1800,
- },{idempotencyKey:'tilbury-usd099-checkout-'+body.sku+'-'+attempt});
+ },{idempotencyKey:'tilbury-usd1599-checkout-'+body.sku+'-'+attempt});
  await save(env,key(session.id),{session:session.id,sku:body.sku,orderId,status:'pending',created:session.created});
  return json({url:session.url});
 }
@@ -245,7 +261,7 @@ export async function handleTilbury(request,env){
   if(path==='/tilbury/unsubscribe'&&['GET','POST'].includes(request.method))return await unsubscribeLetter(request,env,url);
   if(path==='/tilbury/setup'&&request.method==='POST')return await setup(request,env,stripe);
   if(path==='/tilbury/setup-tech-proof'&&request.method==='POST')return await setupTechProof(request,env,stripe);
-  if(path==='/tilbury/price-099'&&request.method==='POST')return await activatePrice099(request,env,stripe);
+  if(path==='/tilbury/price-1599'&&request.method==='POST')return await activatePrice1599(request,env,stripe);
   if(path==='/tilbury/checkout'&&request.method==='POST')return await checkout(request,env,stripe);
   if(path==='/tilbury/webhook'&&request.method==='POST')return await webhook(request,env,stripe);
   if(path==='/tilbury/catalog'&&request.method==='GET'){const c=await read(env,'tilbury:configuration');return json({ready:!!c?.webhook,products:CATALOG})}

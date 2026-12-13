@@ -82,7 +82,7 @@ test("combined workerd entrypoint retains private WST RPC, Tilbury and PBE deleg
     }
     const catalog = await mf.dispatchFetch("https://worker.test/tilbury/catalog");
     assert.equal(catalog.status, 200);
-    assert.equal((await catalog.json()).products["easier-week"].amount, 99);
+    assert.equal((await catalog.json()).products["easier-week"].amount, 1599);
     const photoWebhook = await mf.dispatchFetch("https://worker.test/unconfigured/stripe-webhook", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data: { object: { metadata: {} } } }),
     });
@@ -116,7 +116,7 @@ test("combined workerd preserves every live Tilbury shop, setup guards and PBE w
       if (url.pathname === "/v1/checkout/sessions" && request.method === "POST") {
         const params = new URLSearchParams(await request.text()), sku = params.get("metadata[sku]");
         assert.ok(skus.includes(sku)); assert.equal(params.get("line_items[0][price]"), `price_${sku}`);
-        assert.equal(request.headers.get("idempotency-key"), `tilbury-usd099-checkout-${sku}-synthetic-checkout-attempt-0123456789`);
+        assert.equal(request.headers.get("idempotency-key"), `tilbury-usd1599-checkout-${sku}-synthetic-checkout-attempt-0123456789`);
         return Response.json({ id: session(sku), url: "https://checkout.stripe.test/synthetic", created: Math.floor(Date.now() / 1000) });
       }
       assert.equal(request.method, "GET");
@@ -125,7 +125,7 @@ test("combined workerd preserves every live Tilbury shop, setup guards and PBE w
       if (url.pathname.endsWith("/line_items")) return Response.json({ data: [{ quantity: 1, price: { id: `price_${sku}`, product: `prod_${sku}` } }] });
       assert.equal(url.pathname, `/v1/checkout/sessions/${session(sku)}`);
       return Response.json({ id: session(sku), status: "complete", payment_status: "paid", currency: "usd",
-        amount_subtotal: 99, amount_total: 99, created: Math.floor(Date.now() / 1000),
+        amount_subtotal: 1599, amount_total: 1599, created: Math.floor(Date.now() / 1000),
         metadata: { tilbury: "v1", sku, order_id: `tilbury-${sku}` },
         ...(sku === "tech-proof" ? { customer_email: "buyer@example.test" } : {}),
         payment_intent: { latest_charge: { refunded, amount_refunded: 0, disputed: false } } });
@@ -134,13 +134,13 @@ test("combined workerd preserves every live Tilbury shop, setup guards and PBE w
   try {
     const kv = await mf.getKVNamespace("ORDERS_KV"), bucket = await mf.getR2Bucket("PRIVATE_MEDIA");
     await kv.put("tilbury:configuration", JSON.stringify({ setup_locked: true, webhook: "we_synthetic", current_offer: { active: true },
-      products: Object.fromEntries(skus.map((sku) => [sku, { product: `prod_${sku}`, price: `price_${sku}`, amount: 99 }])) }));
+      products: Object.fromEntries(skus.map((sku) => [sku, { product: `prod_${sku}`, price: `price_${sku}`, amount: 1599 }])) }));
     await kv.put("tilbury:webhook-secret", secret);
     for (const sku of skus) await bucket.put(`tilbury/products/${sku}.zip`, new Uint8Array([80, 75, 3, 4]));
     const send = (route, options) => mf.dispatchFetch("https://worker.test" + route, options);
     const catalog = await (await send("/tilbury/catalog")).json();
     assert.deepEqual(Object.keys(catalog.products), skus); assert.equal(catalog.products["tech-proof"].host, "Alex Ward");
-    for (const route of ["/tilbury/setup", "/tilbury/setup-tech-proof", "/tilbury/price-099"]) {
+    for (const route of ["/tilbury/setup", "/tilbury/setup-tech-proof", "/tilbury/price-1599"]) {
       assert.equal((await send(route, { method: "POST" })).status, 401);
     }
     const owner = { authorization: "Bearer synthetic-owner-token-0123456789" };
@@ -156,7 +156,7 @@ test("combined workerd preserves every live Tilbury shop, setup guards and PBE w
     for (const sku of skus) {
       assert.equal((await send("/tilbury/checkout", { method: "POST", headers: { origin: "https://web-by-elie.com",
         "content-type": "application/json", "idempotency-key": "synthetic-checkout-attempt-0123456789" },
-        body: JSON.stringify({ sku, digitalConsent: true, termsConsent: true, email: "buyer@example.test" }) })).status, 200);
+        body: JSON.stringify({ sku, offer: "usd-1599", digitalConsent: true, termsConsent: true, email: "buyer@example.test" }) })).status, 200);
       const order = await (await send(`/tilbury/order?session_id=${session(sku)}`)).json();
       assert.equal(order.paid, true); assert.equal(order.host, catalog.products[sku].host);
       const zip = await send(`/tilbury/download?session_id=${session(sku)}`);

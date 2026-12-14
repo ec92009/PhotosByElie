@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-usa.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art coastal and travel photography from San Diego, Del Mar, La Jolla, Solana Beach, and California by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 11 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 14 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Del Mar Dog Beach at Sunset — Del Mar Sunset Shoreline Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180130-1813-00061-f38fd1051d.html</link>
+      <guid isPermaLink="false">pbe-pin-20180130-1813-00061-f38fd1051d</guid>
+      <pubDate>Sun, 13 Dec 2026 09:01:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie watermarked travel photographs from Del Mar at sunset, selected for California coastal wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180130-1813-00061-f38fd1051d_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180130-1813-00061-f38fd1051d_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>Oceanside beach — Oceanside Harbor Pelican Light | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180420-1916-00220-eb332943fa.html</link>

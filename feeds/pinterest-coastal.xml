@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-coastal.xml" rel="self" type="application/rss+xml" />
     <description>Calming fine-art ocean, shoreline, harbor, cliff, and sunset wall-art photography from California, Portugal, Spain, and Mexico by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Mon, 14 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 16 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Puerto Vallarta | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--img-4962-20fc5febfe.html</link>
+      <guid isPermaLink="false">pbe-pin-img-4962-20fc5febfe</guid>
+      <pubDate>Tue, 15 Dec 2026 09:02:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie Puerto Vallarta frames selected for tropical marina color, warm wall-art atmosphere, and first-party travel browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/img-4962-20fc5febfe_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/img-4962-20fc5febfe_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1350" />
+    </item>
     <item>
       <title>Del Mar Dog Beach at Sunset — Del Mar Beach Sunset Layers | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180130-1807-00056-ce796ea795.html</link>

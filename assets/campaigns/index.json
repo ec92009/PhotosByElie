@@ -1,9 +1,65 @@
 {
   "format": "photosbyelie-campaign-index",
   "schema_version": 1,
-  "generated_at": "2026-12-11T09:37:00.313Z",
-  "campaign_count": 189,
+  "generated_at": "2026-12-16T09:36:25.744Z",
+  "campaign_count": 190,
   "campaigns": [
+    {
+      "id": "youtube-cascais-harbor-sunset-coast-part-2-2026-12-15",
+      "source": "YouTube",
+      "title": "Cascais: Harbor, Sunset Coast & Seaside Town",
+      "description": "Where Lisbon's coast meets the open Atlantic, Cascais pairs quiet fishing-harbor mornings with glowing seaside dusks and timeless Portuguese stonework. This ten-photograph film moves from blue-and-white striped beach cabanas and sailboat masts at twilight to turquoise cliffside coves, a bronze seafront statue overlooking the bay, a historic iron anchor beside Cascais Citadel, black-and-white wave-mosaic cobblestones, sunlit terracotta roofs, a weathered old-town timber door, clear emerald harbor shallows, and palm-lined night reflections. Ten original photographs by Elie Cohen. Music: \"Atlas • Portugal\" by Vadim_Makes_Sound via Pixabay",
+      "date": "2026-12-15",
+      "href": "./campaign.html?c=youtube-cascais-harbor-sunset-coast-part-2-2026-12-15",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-cascais-harbor-sunset-coast-part-2-2026-12-15",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/03331893-6d2b-4cf0-a73d-d2458ca64fd5-001-azjqxcqzafkiq5xssgeanross59x-8b893d3570_900.jpg",
+      "imageAlt": "Cascais Harbor at Sunset",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/03331893-6d2b-4cf0-a73d-d2458ca64fd5-001-azjqxcqzafkiq5xssgeanross59x-8b893d3570_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/04afabee-e84c-4415-8196-b8a1ea3287f2-001-abeixkqn6huvbdkfjhligokxxc-p-dfbd2f03bc_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/1b2ba1ee-9ce9-4508-a843-8d16bb650f8d-001-azuw9t3hij1lamksmx2ezh1pkcgh-b2ca7df299_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/1a756084-7387-45c0-8da1-d09a6802e175-001-aebtlcdgwqkovn73pkn-xnu9xyi-8a1e063d4c_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/4015d00f-4179-4679-93cc-4d12b76793cf-001-awsfvgbv8fc6twhvvhvxr1hmm5pp-0a71f2eb24_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/18675295-b291-4a6c-a7cc-64d2b3999d20-001-aeccvukhnzzgvaxiksxeplbwgtpk-64d480638c_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/18622094-e73f-41f2-a50b-01a64e6091a8-001-azvj3cdqugngdg3jgkgbpoffidvi-53658145d5_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/1823cec5-a194-4933-88c8-3137d16e9986-001-awup42n72fvilzvpqeqqiiawukhj-add9ba87c9_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "37BVyw3JViE",
+        "shortId": "A4cCeEpE-9g",
+        "title": "Cascais: Harbor, Sunset Coast & Seaside Town | Photo Film",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/37BVyw3JViE?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/A4cCeEpE-9g?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=37BVyw3JViE",
+        "shortUrl": "https://youtube.com/shorts/A4cCeEpE-9g",
+        "visibility": "public",
+        "portraitMp4": "https://download.photos-by-elie.com/assets/campaign-media/native-f1496058b540910f9ca423bd10429f6a.mp4",
+        "musicCredit": "Music: \"Atlas • Portugal\" by Vadim_Makes_Sound via Pixabay"
+      },
+      "photoIds": [
+        "03331893-6d2b-4cf0-a73d-d2458ca64fd5-001-azjqxcqzafkiq5xssgeanross59x-8b893d3570",
+        "04afabee-e84c-4415-8196-b8a1ea3287f2-001-abeixkqn6huvbdkfjhligokxxc-p-dfbd2f03bc",
+        "1b2ba1ee-9ce9-4508-a843-8d16bb650f8d-001-azuw9t3hij1lamksmx2ezh1pkcgh-b2ca7df299",
+        "1a756084-7387-45c0-8da1-d09a6802e175-001-aebtlcdgwqkovn73pkn-xnu9xyi-8a1e063d4c",
+        "4015d00f-4179-4679-93cc-4d12b76793cf-001-awsfvgbv8fc6twhvvhvxr1hmm5pp-0a71f2eb24",
+        "18675295-b291-4a6c-a7cc-64d2b3999d20-001-aeccvukhnzzgvaxiksxeplbwgtpk-64d480638c",
+        "18622094-e73f-41f2-a50b-01a64e6091a8-001-azvj3cdqugngdg3jgkgbpoffidvi-53658145d5",
+        "1823cec5-a194-4933-88c8-3137d16e9986-001-awup42n72fvilzvpqeqqiiawukhj-add9ba87c9",
+        "ahxyv6-wdyoczc-f326da1c01",
+        "llbtfi3qxgfpsfmwrxb49-2e7541a8e7"
+      ],
+      "compositePhotoIds": [
+        "03331893-6d2b-4cf0-a73d-d2458ca64fd5-001-azjqxcqzafkiq5xssgeanross59x-8b893d3570",
+        "04afabee-e84c-4415-8196-b8a1ea3287f2-001-abeixkqn6huvbdkfjhligokxxc-p-dfbd2f03bc",
+        "1b2ba1ee-9ce9-4508-a843-8d16bb650f8d-001-azuw9t3hij1lamksmx2ezh1pkcgh-b2ca7df299",
+        "1a756084-7387-45c0-8da1-d09a6802e175-001-aebtlcdgwqkovn73pkn-xnu9xyi-8a1e063d4c"
+      ],
+      "primaryPhotoCount": 10,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1797413785444
+    },
     {
       "id": "youtube-lisbon-jeronimos-monastery-2026-12-11",
       "source": "YouTube",

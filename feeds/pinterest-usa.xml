@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-usa.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art coastal and travel photography from San Diego, Del Mar, La Jolla, Solana Beach, and California by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Wed, 16 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 18 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Solana Beach Sunset | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--20180304-1736-00113-a4774c8167.html</link>
+      <guid isPermaLink="false">pbe-pin-20180304-1736-00113-a4774c8167</guid>
+      <pubDate>Thu, 17 Dec 2026 09:03:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Solana Beach, California, selected for sunset layers, Pacific color, coastal silhouettes, and polished wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180304-1736-00113-a4774c8167_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180304-1736-00113-a4774c8167_1800.jpg" medium="image" type="image/jpeg" width="6000" height="3566" />
+    </item>
     <item>
       <title>Sunset over La Jolla Heights — La Jolla Heights Sunset | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180306-1717-00120-2022b5c88c.html</link>

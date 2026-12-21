@@ -6,7 +6,25 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-usa.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art coastal and travel photography from San Diego, Del Mar, La Jolla, Solana Beach, and California by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 18 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 21 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>San Diego Aquarium | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--20180421-1301-13471-a2bc5324f5.html</link>
+      <guid isPermaLink="false">pbe-pin-20180421-1301-13471-a2bc5324f5</guid>
+      <pubDate>Mon, 21 Dec 2026 09:05:00 GMT</pubDate>
+      <description>Blue aquarium and reef photographs from San Diego, selected by Photos By Elie for luminous water, coral color, and calm wall-art browsing. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180421-1301-13471-a2bc5324f5_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180421-1301-13471-a2bc5324f5_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1350" />
+    </item>
+    <item>
+      <title>Oceanside Pier Golden Hour Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180505-1807-18428-ec308418ff.html</link>
+      <guid isPermaLink="false">pbe-pin-20180505-1807-18428-ec308418ff</guid>
+      <pubDate>Sat, 19 Dec 2026 09:04:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Oceanside, California, selected for pier structure, warm coastal light, Pacific horizon, and relaxed wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180505-1807-18428-ec308418ff_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180505-1807-18428-ec308418ff_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>Solana Beach Sunset | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180304-1736-00113-a4774c8167.html</link>

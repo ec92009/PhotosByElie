@@ -6,7 +6,25 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-portugal.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art travel photography from Lisbon, Sintra, Cascais, Belém, and Northern Portugal by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 18 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 21 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Northern Portugal Green Horizons | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--20180516-1203-00457-2ae6ab48d7.html</link>
+      <guid isPermaLink="false">pbe-pin-20180516-1203-00457-2ae6ab48d7</guid>
+      <pubDate>Mon, 21 Dec 2026 09:05:00 GMT</pubDate>
+      <description>Northern Portugal Green Horizons photographed in PORTUGAL by Elie Cohen. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180516-1203-00457-2ae6ab48d7_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180516-1203-00457-2ae6ab48d7_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
+    <item>
+      <title>Sintra Palaces and Green Hills | Photos By Elie</title>
+      <link>https://photos-by-elie.com/photo--20180518-1519-00556-5a996cd928.html</link>
+      <guid isPermaLink="false">pbe-pin-20180518-1519-00556-5a996cd928</guid>
+      <pubDate>Sat, 19 Dec 2026 09:04:00 GMT</pubDate>
+      <description>Sintra Palaces and Green Hills photographed in PORTUGAL by Elie Cohen. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180518-1519-00556-5a996cd928_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180518-1519-00556-5a996cd928_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>Belem Lisbon River Stone Wall Art</title>
       <link>https://photos-by-elie.com/photo--20180520-1536-00716-eebddf7bbb.html</link>

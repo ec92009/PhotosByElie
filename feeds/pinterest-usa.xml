@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-usa.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art coastal and travel photography from San Diego, Del Mar, La Jolla, Solana Beach, and California by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Mon, 21 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 23 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>La Jolla, CA, Scripps Coastal Reserve — La Jolla Coastal Reserve Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180405-1909-00199-2cb05463d8.html</link>
+      <guid isPermaLink="false">pbe-pin-20180405-1909-00199-2cb05463d8</guid>
+      <pubDate>Wed, 23 Dec 2026 09:06:00 GMT</pubDate>
+      <description>California coast photographs from La Jolla and Scripps Coastal Reserve, selected by Photos By Elie for calm ocean light, clean horizon structure, and wall-art browsing. Available as high-resolution fine-art wall prints and digital editorial licensing on Photos By Elie.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180405-1909-00199-2cb05463d8_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180405-1909-00199-2cb05463d8_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>San Diego Aquarium | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180421-1301-13471-a2bc5324f5.html</link>

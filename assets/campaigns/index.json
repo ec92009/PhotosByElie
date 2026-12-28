@@ -1,9 +1,63 @@
 {
   "format": "photosbyelie-campaign-index",
   "schema_version": 1,
-  "generated_at": "2026-12-25T10:02:54.705Z",
-  "campaign_count": 193,
+  "generated_at": "2026-12-28T09:58:45.877Z",
+  "campaign_count": 194,
   "campaigns": [
+    {
+      "id": "youtube-portugal-cascais-coastline-northern-hills-2026-12-28",
+      "source": "YouTube",
+      "title": "Portugal: Cascais Coastline & Northern Hills",
+      "description": "Travel from Portugal's sunlit Atlantic coast into its quiet northern highlands across eight original photographs. Beginning above the turquoise coves and sailboat marina of Cascais, the sequence lingers through golden-hour twilight on the bay and warm palm-lined harbor reflections after dark, before turning inland to ochre hillside villages near Lisbon, a weathered stone bell tower, mist-veiled peaks, and sweeping emerald farmland in northern Portugal. Eight original photographs by Elie Cohen. Music: \"Relaxing Guitar Adventure\" by AbsoluteSound via Pixabay",
+      "date": "2026-12-28",
+      "href": "./campaign.html?c=youtube-portugal-cascais-coastline-northern-hills-2026-12-28",
+      "publicUrl": "https://photos-by-elie.com/campaign.html?c=youtube-portugal-cascais-coastline-northern-hills-2026-12-28",
+      "imageUrl": "https://download.photos-by-elie.com/media/expo/1b958c49-b919-419c-9a79-ad813bdfb2f0-001-acjqz-bytpymmqjkdk7k2axhttne-dd57924261_900.jpg",
+      "imageAlt": "Cascais Waterfront, Portugal",
+      "previewImageUrls": [
+        "https://download.photos-by-elie.com/media/expo/1b958c49-b919-419c-9a79-ad813bdfb2f0-001-acjqz-bytpymmqjkdk7k2axhttne-dd57924261_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/29477e95-fda1-4e25-a2ff-2b6549f80861-001-auhpjlrfgfhnydtffmpb2gemdyfc-30e03f4dff_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/d5n2yn7i3wn-3c70a1b6cb_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/ot0-d9b9f6c548_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/dktjgrw69jgwv7-9def92a389_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/ucoi-rp-d9d892ccbf_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/270ecacd-420d-4ec3-a7a3-5a031bee2d27-001-aezoktjqiza2jropppkhgt5uelzz-005d66e0bc_900.jpg",
+        "https://download.photos-by-elie.com/media/expo/nzpeldfr7lxszwvv1lxkeie-bd44b65e89_900.jpg"
+      ],
+      "video": {
+        "provider": "youtube",
+        "videoId": "cLQS5ch2ZyU",
+        "shortId": "VdL0umtlwsI",
+        "title": "Portugal: Cascais Coastline & Northern Hills | Photo Film",
+        "durationSeconds": 40,
+        "embedUrl": "https://www.youtube-nocookie.com/embed/cLQS5ch2ZyU?rel=0",
+        "portraitEmbedUrl": "https://www.youtube-nocookie.com/embed/VdL0umtlwsI?rel=0",
+        "watchUrl": "https://www.youtube.com/watch?v=cLQS5ch2ZyU",
+        "shortUrl": "https://youtube.com/shorts/VdL0umtlwsI",
+        "visibility": "public",
+        "portraitMp4": "https://download.photos-by-elie.com/assets/campaign-media/native-653f9aa2e7437790e844ba5630eea8c1.mp4",
+        "musicCredit": "Music: \"Relaxing Guitar Adventure\" by AbsoluteSound via Pixabay"
+      },
+      "photoIds": [
+        "1b958c49-b919-419c-9a79-ad813bdfb2f0-001-acjqz-bytpymmqjkdk7k2axhttne-dd57924261",
+        "29477e95-fda1-4e25-a2ff-2b6549f80861-001-auhpjlrfgfhnydtffmpb2gemdyfc-30e03f4dff",
+        "d5n2yn7i3wn-3c70a1b6cb",
+        "ot0-d9b9f6c548",
+        "dktjgrw69jgwv7-9def92a389",
+        "ucoi-rp-d9d892ccbf",
+        "270ecacd-420d-4ec3-a7a3-5a031bee2d27-001-aezoktjqiza2jropppkhgt5uelzz-005d66e0bc",
+        "nzpeldfr7lxszwvv1lxkeie-bd44b65e89"
+      ],
+      "compositePhotoIds": [
+        "1b958c49-b919-419c-9a79-ad813bdfb2f0-001-acjqz-bytpymmqjkdk7k2axhttne-dd57924261",
+        "29477e95-fda1-4e25-a2ff-2b6549f80861-001-auhpjlrfgfhnydtffmpb2gemdyfc-30e03f4dff",
+        "d5n2yn7i3wn-3c70a1b6cb",
+        "ot0-d9b9f6c548"
+      ],
+      "primaryPhotoCount": 8,
+      "relatedPhotoCount": 0,
+      "mtimeMs": 1798451925675
+    },
     {
       "id": "youtube-lisbon-cloisters-cathedrals-chapels-2026-12-25",
       "source": "YouTube",

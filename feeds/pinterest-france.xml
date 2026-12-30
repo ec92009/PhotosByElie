@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-france.xml" rel="self" type="application/rss+xml" />
     <description>Curated fine-art photography from Paris, Versailles, Giverny, Albi, and across France by Elie Cohen — architecture, gardens, bridges, and quiet light.</description>
     <language>en-us</language>
-    <lastBuildDate>Mon, 28 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 30 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Paris Eiffel Tower Night Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180509-2318-00262-6868c80bf7.html</link>
+      <guid isPermaLink="false">pbe-pin-20180509-2318-00262-6868c80bf7</guid>
+      <pubDate>Tue, 29 Dec 2026 09:09:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography of the Eiffel Tower at night, selected for illuminated Paris atmosphere, river reflections, and refined travel wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180509-2318-00262-6868c80bf7_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180509-2318-00262-6868c80bf7_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>Musée des Arts et Métiers, Paris — Paris Museum Machines and Brass Details | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--img-6139-e2745c4578.html</link>

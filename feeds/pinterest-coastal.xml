@@ -6,7 +6,16 @@
     <atom:link href="https://photos-by-elie.com/feeds/pinterest-coastal.xml" rel="self" type="application/rss+xml" />
     <description>Calming fine-art ocean, shoreline, harbor, cliff, and sunset wall-art photography from California, Portugal, Spain, and Mexico by Elie Cohen.</description>
     <language>en-us</language>
-    <lastBuildDate>Mon, 28 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 30 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Oceanside Pier Golden Hour Wall Art</title>
+      <link>https://photos-by-elie.com/photo--20180505-1807-18428-ec308418ff.html</link>
+      <guid isPermaLink="false">pbe-pin-20180505-1807-18428-ec308418ff</guid>
+      <pubDate>Tue, 29 Dec 2026 09:09:00 GMT</pubDate>
+      <description>Fine-art Photos By Elie photography from Oceanside, California, selected for pier structure, warm coastal light, Pacific horizon, and relaxed wall-art browsing.</description>
+      <enclosure url="https://download.photos-by-elie.com/media/expo/20180505-1807-18428-ec308418ff_1800.jpg" type="image/jpeg" length="250000" />
+      <media:content url="https://download.photos-by-elie.com/media/expo/20180505-1807-18428-ec308418ff_1800.jpg" medium="image" type="image/jpeg" width="1800" height="1200" />
+    </item>
     <item>
       <title>Solana Beach Sunset | Photos By Elie</title>
       <link>https://photos-by-elie.com/photo--20180304-1736-00113-a4774c8167.html</link>
